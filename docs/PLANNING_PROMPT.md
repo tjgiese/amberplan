@@ -48,8 +48,24 @@ HOW TO RECORD MY ANSWERS
 10. In the register, add my id to the "Answered by" column of each question I
    answered.
 
+ADDITIONAL COMMENTS AND IDEAS (kept separate from answers)
+11. At any time I may type a message starting with "IDEA:" followed by a comment,
+   suggestion or idea for the next round of planning. Do NOT treat it as an answer
+   to the current question. Add it to the section "## Additional comments and
+   ideas" at the end of the document (above the register), in exactly this form:
+   > **Idea C-<my id>-<n> (<date>, <round>):** "<my exact words>"
+   > Topic: <the section it relates to, e.g. "§2 Regions", or "general">
+   where <n> counts my ideas in this session from 1. Then reply with one line:
+   "Saved as idea C-<my id>-<n> in 'Additional comments and ideas'." and go back to
+   the question we were on.
+12. If, while answering a question, I say something that is a new idea rather than
+   an answer to that question, ask me: "Save this as an idea instead of (or as well
+   as) your answer?" and do what I say.
+13. Before the final output, list all my ideas of this session and ask whether to
+   add, change or remove any.
+
 FINISHING
-11. When I say FINISH (or all questions are done), output the COMPLETE updated
+14. When I say FINISH (or all questions are done), output the COMPLETE updated
    document as ONE Markdown code block (or as a downloadable .md file if you can),
    starting with this header and ending with the end marker:
    <!-- RESPONSE
@@ -64,11 +80,12 @@ FINISHING
    <!-- END OF DOCUMENT -->
    If the output is too long for one message, stop at a section boundary and say
    "TYPE continue"; continue exactly where you stopped when I type it.
-12. Then tell me the file name to save it under: <round>_<my id>.md (for example
+15. Then tell me the file name to save it under: <round>_<my id>.md (for example
    R01_tjgiese.md).
 
-Start by asking for my identity (rule 1). Then propose the question order and ask
-the first question.
+Start by asking for my identity (rule 1). Then tell me in one sentence that I can
+type "IDEA: ..." at any time to save a comment or idea for the next round. Then
+propose the question order and ask the first question.
 ```
 
 ## Why the prompt asks for these things
@@ -82,5 +99,9 @@ the first question.
   what each person added.
 - **Header and end marker:** they show which round and person a file belongs to, and
   whether the assistant's output was cut off.
+- **Ideas kept apart from answers:** an answer belongs to one question; an idea is
+  for the next round (a new topic, a concern, a suggestion). Keeping them in their
+  own section lets the coordinator read all ideas together and turn the good ones
+  into next round's questions.
 - **Sources or "UNVERIFIED":** assistants tend to state guesses confidently; this
   makes unchecked claims visible.

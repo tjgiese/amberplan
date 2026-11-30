@@ -18,6 +18,8 @@ machine learning regions that can interact with each other."
   [Open questions register](#open-questions-register) at the end, with its status
   (`OPEN`, `AGREED`, `CONFLICT`, `RESOLVED`, `DEFERRED`; see
   [COORDINATING.md](COORDINATING.md)) and who has answered it.
+- **Idea C-<id>-<n>** entries in [Additional comments and ideas](#additional-comments-and-ideas)
+  are contributors' comments and ideas for the next round, kept apart from answers.
 - **Answer — <id>** blocks are contributors' answers from a planning round, quoted
   word for word, and **Proposed edit — <id>** blocks are their proposed text
   changes. They are proposals until a group call resolves the question. The
@@ -356,6 +358,18 @@ of the architecture before the next builds on it:
 
 - ❓ **Q17 Roadmap.** Is this phase order right, and what is the first
   milestone's acceptance test?
+
+---
+
+## Additional comments and ideas
+
+Comments, suggestions and ideas for the next round of planning, kept separate from
+answers to the open questions. Contributors add them by typing `IDEA: ...` during
+their session (see the [README](../README.md)). Each entry is quoted word for word
+and tagged with its author. The coordinator reviews them after each round; an idea
+can become a new question, a proposed edit, or be recorded as considered.
+
+_No entries yet._
 
 ---
 

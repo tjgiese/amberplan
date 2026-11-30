@@ -43,16 +43,25 @@ questions (❓ Q1, Q2, …) are answered by many contributors, in **rounds**:
 7. Gemini asks for your contributor id, your name and the date. Then it asks the
    questions one at a time. Answer in your own words, or reply `skip` or
    `no opinion`.
-8. When you are done (or want to stop for now), type `FINISH`. Gemini prints the
+8. **Comments and ideas:** at any time, type a message that starts with `IDEA:`,
+   for example `IDEA: we should benchmark against OpenMM on the same systems`.
+   Gemini saves it word for word, with your id, in the section
+   **Additional comments and ideas** near the end of the document, separate from
+   your answers, and replies `Saved as idea C-<your id>-<n> …`. Then it returns to
+   the question you were on. Use this for anything that is not an answer to the
+   current question: new topics, concerns, suggestions for the next round. Before
+   finishing, it lists your ideas so you can change or remove them.
+9. When you are done (or want to stop for now), type `FINISH`. Gemini prints the
    whole document with your answers in it.
    - If it stops partway and says `TYPE continue`, type `continue` until it prints
      the end marker `<!-- END OF DOCUMENT -->`.
    - Click the copy button on the output, paste it into a text editor, and save it
      as a plain-text file named `<round>_<your id>.md`, for example
      `R01_tjgiese.md`.
-9. Check the file: it starts with `<!-- RESPONSE` and ends with
-   `<!-- END OF DOCUMENT -->`.
-10. Submit it (see [Submitting your file](#submitting-your-file)).
+10. Check the file: it starts with `<!-- RESPONSE` and ends with
+   `<!-- END OF DOCUMENT -->`. Your answers are under their questions; your ideas
+   are in **Additional comments and ideas**.
+11. Submit it (see [Submitting your file](#submitting-your-file)).
 
 ### With Claude (claude.ai)
 
@@ -62,7 +71,8 @@ questions (❓ Q1, Q2, …) are answered by many contributors, in **rounds**:
    the Gemini steps, and paste it into the message box. Do not send it yet.
 4. Click the **+** (or paperclip) button next to the message box, choose to upload a
    file, and select the round's `BASELINE.md`.
-5. Send the message, then answer the questions as in the Gemini steps.
+5. Send the message, then answer the questions as in the Gemini steps. `IDEA: …`
+   works the same way (Gemini step 8).
 6. Type `FINISH` when done. Claude prints the document, or offers it as a file to
    download.
    - If it is printed, copy it into a text editor and save it as
@@ -78,7 +88,8 @@ questions (❓ Q1, Q2, …) are answered by many contributors, in **rounds**:
 2. Type: `Read docs/PLANNING_PROMPT.md and follow the prompt in it, using
    rounds/<round>/BASELINE.md as the attached document. Write my finished response
    to rounds/<round>/responses/<round>_<your id>.md.`
-3. Answer the questions; type `FINISH` when done.
+3. Answer the questions; type `IDEA: …` for comments and ideas (Gemini step 8);
+   type `FINISH` when done.
 
 ### Rules for every contributor
 
@@ -88,6 +99,10 @@ questions (❓ Q1, Q2, …) are answered by many contributors, in **rounds**:
 - **Never edit** the baseline, `docs/ARCHITECTURE.md`, or anyone else's response.
 - Your answers are **proposals**. Only the group call marks a question `RESOLVED`.
 - Answering only some questions is fine; unanswered questions count as "no answer".
+- **Answers vs ideas:** an answer belongs to one open question and goes under it.
+  Anything else (a new topic, a concern, a suggestion for later) is an idea: type
+  `IDEA: …` and it goes into **Additional comments and ideas**. The coordinator
+  reads all ideas after the round; good ones become next round's questions.
 
 ### Submitting your file
 
@@ -111,5 +126,5 @@ the responses, run the call and update the document.
 | `CONTRIBUTORS.md` | Contributor ids and names | Coordinator |
 | `rounds/R01/BASELINE.md` | Frozen copy of the design that everyone answers in this round | Coordinator, at round start |
 | `rounds/R01/responses/R01_<id>.md` | One contributor's answers | That contributor |
-| `rounds/R01/SYNTHESIS.md` | Who said what, per question; agreements and conflicts | Coordinator (with Claude) |
+| `rounds/R01/SYNTHESIS.md` | Who said what, per question; agreements and conflicts; all ideas | Coordinator (with Claude) |
 | `rounds/R01/MEETING.md` | The group call's decisions and what stays open | Coordinator |

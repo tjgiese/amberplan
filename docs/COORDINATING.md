@@ -45,7 +45,10 @@ Ask Claude Code, in this repository:
 > and rounds/RNN/BASELINE.md. Write rounds/RNN/SYNTHESIS.md: for each question, a
 > table of contributor id, option and their exact words; a status proposal (AGREED or
 > CONFLICT); for conflicts, a short neutral summary of the positions. Then list every
-> proposed new question and every proposed edit with its author. Quote contributors
+> proposed new question and every proposed edit with its author. Finally, collect
+> every entry of "Additional comments and ideas" from all responses into one section,
+> grouped by topic, each with its id (C-<id>-<n>) and the author's exact words;
+> mark ideas that several people raised. Quote contributors
 > exactly; label your summaries as yours. Flag any response that changed text it
 > should not have (Draft or Notes blocks, other people's answers).
 
@@ -67,7 +70,12 @@ Review the synthesis before the call.
    - each `DEFERRED` question keeps its reason;
    - `CONFLICT` questions keep every position (copied from the synthesis) so the
      next round's contributors see them;
-   - accepted proposed edits are applied, crediting the author.
+   - accepted proposed edits are applied, crediting the author;
+   - for each idea in the synthesis, record what the call did with it: became a new
+     question (give its Q number), became a proposed edit, or "considered, no
+     action" with the reason. Keep these outcomes in `MEETING.md`; the design's
+     **Additional comments and ideas** section is emptied for the next round
+     (ideas live on in the round folder).
 2. Update the register (status, "Answered by").
 3. Start the next round (step 1).
 
