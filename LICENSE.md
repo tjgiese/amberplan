@@ -6,8 +6,8 @@ coordinator's organization.
 
 Until they are decided:
 
-- Each response file carries the statement "I may share these answers; I agree to
-  their use in this planning work."
+- Each form submission includes the statement "I may share these answers, and I
+  agree to their use in this planning work."
 - Do not contribute material you do not own, or that is licensed, under NDA or
   export-controlled.
 - To withdraw a contribution, ask the coordinator (see the README).

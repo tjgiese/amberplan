@@ -1,16 +1,16 @@
 # Coordinating a planning round
 
-The coordinator runs the rounds described in the [README](../README.md). Claude Code
-in this repository can do the mechanical parts. Numbers in this guide marked
-"(default)" are starting values the group may change; record any change in the
-round's `MEETING.md`.
+Numbers marked "(default)" are starting values the group may change; record any
+change in the round's `MEETING.md`. Claude Code in this repository can do the
+mechanical parts.
 
 ## Roles
 
-- **Coordinator:** runs the rounds, keeps `CONTRIBUTORS.md`, checks and commits
-  responses, writes the synthesis, runs the call, updates the design.
-- **Decision-maker:** decides questions still in `CONFLICT` after the round limit
-  (below). Named in `CONTRIBUTORS.md` (role `decision-maker`); to be agreed.
+- **Coordinator:** prepares each round's questions and form, keeps
+  `CONTRIBUTORS.md`, collects responses, writes the synthesis, runs the call,
+  updates the design.
+- **Decision-maker:** decides questions still in `CONFLICT` after the round limit.
+  Named in `CONTRIBUTORS.md` (role `decision-maker`); to be agreed.
 
 ## Statuses of a question
 
@@ -23,107 +23,94 @@ round's `MEETING.md`.
 | `DEFERRED` | The call chose to leave it open, with a reason and, if known, when to revisit |
 
 Only a call (or the decision-maker) sets `RESOLVED` or `DEFERRED`. Tallies are not
-votes: report how many answered, their confidence, and how many saw an assistant
-recommendation (agreement among people who all followed the same recommendation is
-weaker than it looks).
+votes: report how many answered, their confidence, and their reasons.
 
-## 0. Before the first round: pilot
+## 1. Prepare a round
 
-Run the whole workflow with two people who are not programmers, one on free Gemini
-and one on free claude.ai, with the real baseline. Check: the upload works, the
-assistant quotes the baseline's first line, the questions are understandable, the
-saved files pass `tools/check_response.py`. Fix the prompt or README, bump the
-prompt-version, and repeat if needed.
-
-## 1. Start a round
-
-1. Update `docs/ARCHITECTURE.md`; between rounds, only the coordinator edits it.
-   Every question that is a real choice gets options with keys (`Q8-A`, …); open
-   questions get none.
-2. Copy it to `rounds/RNN/BASELINE.md` (next number, two digits) with this first line:
-   `<!-- BASELINE round: RNN · from commit <short sha> · date YYYY-MM-DD -->`.
-3. Create `rounds/RNN/responses/` (with an empty `.gitkeep`).
-4. Check that `docs/PLANNING_PROMPT.md` and `tools/check_response.py` carry the same
-   prompt-version.
-5. Commit, tag `git tag RNN-baseline`, and tell contributors the round is open, with
-   its closing date (default: two weeks).
-6. **The baseline never changes during a round.** A correction goes into
-   `rounds/RNN/ERRATA.md`, sent to everyone; contributors answer the corrected text in
-   their remarks.
+1. Update `docs/ARCHITECTURE.md` (only the coordinator edits it between rounds).
+2. Write `rounds/RNN/questions.yaml` (copy the previous round's as a template):
+   - `overview`: what the plan is now, in plain language, for someone who has not
+     followed the work; what was decided in earlier rounds; how to answer;
+   - per question: `background` that explains the topic to a non-specialist
+     (what the terms mean, why it matters, what depends on it), the `question`, and
+     for real choices, `options` with keys (`Q8-A`, …) worded so each option stands
+     on its own. Open questions have no options. For a question carried over in
+     `CONFLICT`, summarize the recorded positions neutrally in its background.
+3. Ask one or two people who have not seen the questions to read the form and say
+   where they got lost. Fix the wording.
+4. Generate the form:
+   `python3 tools/make_form.py rounds/RNN --repo-url https://github.com/<owner>/<repo>`.
+   Remove the previous round's form from `.github/ISSUE_TEMPLATE/` so only the
+   current round's form is offered.
+5. Commit, push, tag `git tag RNN-baseline && git push --tags` (the form links to
+   the design at this tag), and announce the round with its closing date (default:
+   two weeks).
+6. **The questions never change during a round.** A correction goes into
+   `rounds/RNN/ERRATA.md` and is announced; people answer it in their comments.
 
 ## 2. Collect responses
 
-1. Commit each file unchanged into `rounds/RNN/responses/` (`RNN_<id>.md`, or
-   `_v2`, `_v3`; the highest version per contributor counts).
-2. Run `python3 tools/check_response.py rounds/RNN/responses/*.md`. It checks the
-   header, the baseline line, the prompt-version, the id (against `CONTRIBUTORS.md`)
-   and the file name, every question id and option key (against the baseline), the
-   required fields, unique ids, and the end line. Send a failing file back to its
-   author with the script's messages.
+After the closing date:
+
+1. `python3 tools/collect_responses.py rounds/RNN --repo <owner>/<repo>` writes one
+   file per submission to `rounds/RNN/responses/` (a second submission by the same
+   person gets `_v2`; the latest counts) and `rounds/RNN/COLLECTED.md` (every answer
+   per question, with the question and options as asked, then all additional
+   comments and ideas).
+2. Commit them. Close the round's issues (label them `collected`).
 
 ## 3. Combine (synthesis)
 
-1. `python3 tools/check_response.py --collect rounds/RNN > rounds/RNN/COLLECTED.md`:
-   every answer per question, with its key, full option text, words, remarks,
-   confidence, basis and recommendation flags; then every NEW-QUESTION, EDIT and IDEA
-   block.
-2. Ask Claude Code, in this repository:
+Ask Claude Code, in this repository:
 
-   > Read rounds/RNN/COLLECTED.md and rounds/RNN/BASELINE.md. Write
-   > rounds/RNN/SYNTHESIS.md. Give every item an id (S-RNN-<n>). For each question:
-   > group the answers by meaning (same key, or "other" answers that say the same
-   > thing), quoting contributors exactly, with ids; state how many answered, their
-   > confidence, and how many saw an assistant recommendation; propose a status
-   > (OPEN below 3 answers; AGREED or CONFLICT otherwise); for a conflict, summarize
-   > the positions neutrally and label the summary as yours. Then list: the
-   > assistant-sourced factual claims (basis "assistant claim" or "both") to check
-   > before the call; the NEW-QUESTION blocks, grouping duplicates; the EDIT blocks,
-   > grouping those with the same target; the IDEA blocks by topic, marking ideas
-   > several people raised. Invent nothing.
+> Read rounds/RNN/COLLECTED.md and rounds/RNN/questions.yaml. Write
+> rounds/RNN/SYNTHESIS.md. Give every item an id (S-RNN-<n>). For each question:
+> group the answers by meaning, using both the chosen option and the comments
+> (people may pick the same option for different reasons, or different options for
+> the same reason), quoting contributors exactly, with their ids; state how many
+> answered and their confidence; propose a status (OPEN below 3 answers; AGREED or
+> CONFLICT otherwise); for a conflict, summarize the positions neutrally and label the
+> summary as yours. Then list the factual claims in the answers that should be
+> checked before the call, and the additional comments and ideas by topic, marking
+> ideas several people raised and proposed new questions. Invent nothing.
 
-3. Review the synthesis, check the listed factual claims, and send it to everyone
-   before the call. Consider presenting positions without names in the call, to limit
-   pressure from seniority.
+Review the synthesis, check the listed claims, and send it to everyone before the
+call. Consider presenting positions without names in the call, to limit pressure
+from seniority.
 
 ## 4. The call
 
 For each synthesis item discussed, record in `rounds/RNN/MEETING.md`:
 
-- the item id (S-RNN-<n>), the decision in the group's words or "left open" and why;
+- the item id (S-RNN-<n>), and the decision in the group's words, or "left open" and
+  why;
 - who attended, who agreed, and any **dissent** (who, and their reason);
 - the new status;
-- the sources: the synthesis item, the baseline tag, and the response files.
+- the sources: the synthesis item, the round tag, and the response files.
 
 **Absent contributors:** the minutes are sent to everyone; a decision stands unless
-someone objects within one week (default). The coordinator records objections and
-the outcome.
+someone objects within one week (default).
 
 **Round limit:** a question still in `CONFLICT` after two rounds (default) goes to the
 decision-maker, whose decision is recorded with the positions and the reason.
 
 ## 5. Close the round
 
-1. Update `docs/ARCHITECTURE.md` from `MEETING.md`:
-   - each `RESOLVED` question gets a decision block quoting the meeting, with the date,
-     who agreed, any dissent, and the sources;
-   - each `DEFERRED` question keeps its reason;
-   - each `CONFLICT` question gets the recorded positions, word for word with ids, so
-     the next round's contributors see them;
-   - accepted EDIT blocks are applied, crediting their authors;
-   - accepted NEW-QUESTION blocks become questions: the coordinator assigns the next Q
-     numbers and records "NEW-<id>-v<k>-<n> → Q<m>";
-   - each IDEA gets an outcome in `MEETING.md`: a new question (its number), an edit,
-     or "considered, no action" with the reason.
-2. Update the register (status, "Answered by").
-3. Start the next round (step 1). The process ends when every question is `RESOLVED`
-   or `DEFERRED`; the plan then moves to implementation planning.
+1. Update `docs/ARCHITECTURE.md` from `MEETING.md`: decisions (quoting the meeting,
+   with date, who agreed, dissent, sources); reasons for `DEFERRED` questions;
+   positions on questions still in `CONFLICT`; accepted text changes, crediting
+   their authors; new questions from the ideas, with the next free Q numbers.
+2. Record in `MEETING.md` what happened to each idea: a new question (its number), a
+   change to the design, or "considered, no action" with the reason.
+3. Update the register (status, "Answered by").
+4. Prepare the next round (step 1). The process ends when every question is
+   `RESOLVED` or `DEFERRED`; the plan then moves to implementation planning.
 
-## Contributor identity and privacy
+## Identity and privacy
 
-- `CONTRIBUTORS.md` lists each contributor's id, full name, areas (optional), the date
-  they joined, and their role.
-- The id is the only identity in response files, blocks and file names. No email
-  addresses or other personal details go into the repository.
-- Withdrawal: on request, remove the person's response files from the current tree
-  and record the withdrawal in the round's `MEETING.md`; git history keeps old
-  versions, so say so to the person.
+- `CONTRIBUTORS.md` lists each contributor's GitHub username (their id), full name,
+  areas (optional), the date they joined, and their role. No email addresses or
+  other personal details go into the repository.
+- Withdrawal: on request, delete the person's issue, remove their files from the
+  current tree, and record the withdrawal in the round's `MEETING.md`; git history
+  keeps old versions, so say so to the person.

@@ -19,13 +19,12 @@ machine learning regions that can interact with each other."
   (`OPEN`, `AGREED`, `CONFLICT`, `RESOLVED`, `DEFERRED`; see
   [COORDINATING.md](COORDINATING.md)) and who has answered it.
 - **Options with keys** (for example `Q8-A`) are listed under the questions that are
-  real choices. Contributors answer with a key or with their own answer ("Other").
-  Open-ended questions have no options.
-- Contributors' answers, ideas and proposed edits are **not** written into this
-  document: each contributor's are kept in their own response file in
-  `rounds/<round>/responses/` (see the [README](../README.md)). Between rounds the
-  coordinator records here the positions on questions still in `CONFLICT`, the
-  decisions of the group call, and the outcome of each idea.
+  real choices. Open-ended questions have no options.
+- Contributors answer the questions through each round's GitHub form (see the
+  [README](../README.md)); their answers are collected in `rounds/<round>/`, not
+  written into this document. Between rounds the coordinator records here the
+  positions on questions still in `CONFLICT`, the group call's decisions, and the
+  outcome of each idea.
 
 The original guidelines carry this note, which applies to the whole document:
 
@@ -403,9 +402,9 @@ of the architecture before the next builds on it:
 
 ## Additional comments and ideas
 
-Contributors' comments and ideas for the next round are kept in their response files
-(`IDEA` blocks), not here. After each round the coordinator collects them in the
-round's `SYNTHESIS.md`, and the group call decides what happens to each one (a new
+Contributors' comments and ideas for the next round come from the last box of each
+round's form, not from this document. After each round the coordinator collects them
+in the round's `SYNTHESIS.md`, and the group call decides what happens to each one (a new
 question, a proposed edit, or "considered, no action"); `MEETING.md` records it.
 
 _No entries yet._
