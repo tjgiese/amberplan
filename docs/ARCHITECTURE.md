@@ -20,13 +20,7 @@ machine learning regions that can interact with each other."
 The original guidelines carry this note, which applies to the whole document:
 
 > **Note to AI Collaborator (Claude):**
-> The guidelines below represent our current architectural starting points and
-> design preferences for a C++/GPU molecular dynamics (MD) package supporting
-> QM/MM. **Treat these as defaults to guide implementation and architectural
-> discussion—not rigid, unbreakable laws.** Whenever a specific kernel,
-> interface, or physical model warrants a different trade-off (e.g., register
-> pressure, memory bandwidth, API ergonomics, or compiler behavior), flag it and
-> discuss the alternatives before locking in an approach.
+> The guidelines below represent our current architectural starting points and design preferences for a C++/GPU molecular dynamics (MD) package supporting QM/MM. **Treat these as defaults to guide implementation and architectural discussion—not rigid, unbreakable laws.** Whenever a specific kernel, interface, or physical model warrants a different trade-off (e.g., register pressure, memory bandwidth, API ergonomics, or compiler behavior), flag it and discuss the alternatives before locking in an approach.
 
 ---
 
