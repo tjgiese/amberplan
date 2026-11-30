@@ -8,7 +8,6 @@ Writes .github/ISSUE_TEMPLATE/<R>-response.yml. Every question becomes:
   - a markdown block with its background (never part of the submitted issue);
   - a checkbox per option, tick one (choice questions), or an answer box (open questions);
   - a "comments (optional)" box, always present, independent of the choice;
-  - an "I'm guessing on this question" checkbox;
   - its follow-up sub-questions, if any (see below).
 Follow-ups (optional in questions.yaml): an option may carry `followups:`, asked only of
 people who chose that option, and a question may carry `followups:`, asked of everyone
@@ -33,17 +32,14 @@ class NoAliasDumper(yaml.SafeDumper):
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 NONE_FITS = "None of these (explain in the comments box)"
-GUESSING = "I'm guessing on this question"
 
 # Field labels (the collector reads answers back by these exact labels). Dropdowns have
 # no default and no "skip" entry: an untouched dropdown is a skipped one.
 def L_CHOICE(qid): return f"{qid}: your choice"
 def L_COMMENTS(qid): return f"{qid}: comments (optional)"
 def L_ANSWER(qid): return f"{qid}: your answer"
-def L_GUESS(qid): return f"{qid}: guessing?"
 CHOICE_HELP = ("Tick ONE box: the option closest to your view, or \"None of these\". "
                "Leave every box unticked to skip the question.")
-GUESS_HELP = "Tick it if you are guessing; leave it unticked otherwise."
 
 
 def checkboxes(eid, label, help_text, labels):
@@ -92,10 +88,10 @@ def build(spec, repo_url):
         if q["type"] == "choice":
             intro += "\n\nOptions:\n" + "\n".join(f"- **{o['key']}** {o['text']}" for o in q["options"])
         if q["type"] == "choice":
-            intro += (f"\n\n*To answer {qid}: tick one box in **{L_CHOICE(qid)}**, add comments if you "
-                      f"like, and tick **{GUESSING}** if you are guessing. To skip {qid}, leave its fields untouched.*")
+            intro += (f"\n\n*To answer {qid}: tick one box in **{L_CHOICE(qid)}**, and add comments "
+                      f"if you like. To skip {qid}, leave its fields untouched.*")
         else:
-            intro += (f"\n\n*To answer {qid}: write in **{L_ANSWER(qid)}**, and tick **{GUESSING}** if you are guessing. "
+            intro += (f"\n\n*To answer {qid}: write in **{L_ANSWER(qid)}**. "
                       f"To skip {qid}, leave its fields untouched.*")
         body.append({"type": "markdown", "attributes": {"value": intro}})
         if q["type"] == "choice":
@@ -110,7 +106,6 @@ def build(spec, repo_url):
         body.append({"type": "textarea", "id": f"{qid}-comments",
                      "attributes": {"label": comment_label, "description": comment_help},
                      "validations": {"required": False}})
-        body.append(checkboxes(f"{qid}-guess", L_GUESS(qid), GUESS_HELP, [GUESSING]))
         for o in q.get("options", []) if q["type"] == "choice" else []:
             if o.get("followups"):
                 body.append({"type": "markdown",

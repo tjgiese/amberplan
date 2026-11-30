@@ -23,7 +23,7 @@ mechanical parts.
 | `DEFERRED` | The call chose to leave it open, with a reason and, if known, when to revisit |
 
 Only a call (or the decision-maker) sets `RESOLVED` or `DEFERRED`. Tallies are not
-votes: report how many answered, their confidence, and their reasons.
+votes: report how many answered and their reasons.
 
 ## 1. Prepare a round
 
@@ -68,7 +68,7 @@ Ask Claude Code, in this repository:
 > group the answers by meaning, using both the chosen option and the comments
 > (people may pick the same option for different reasons, or different options for
 > the same reason), quoting contributors exactly, with their ids; state how many
-> answered and their confidence; propose a status (OPEN below 3 answers; AGREED or
+> answered and their reasons; propose a status (OPEN below 3 answers; AGREED or
 > CONFLICT otherwise); for a conflict, summarize the positions neutrally and label the
 > summary as yours. Then list the factual claims in the answers that should be
 > checked before the call, and the additional comments and ideas by topic, marking
@@ -126,7 +126,7 @@ GitHub issue forms cannot branch: every field is shown to everyone. A round's
 - under a question (`followups:` on the question): asked of everyone who answers it.
 
 Each follow-up is `{question: <text>, type: open|choice, options: [<text>, ...]}`.
-`tools/make_form.py` renders them after the question's confidence field, and
+`tools/make_form.py` renders them after the question's comments box, and
 `tools/collect_responses.py` lists the answered ones under the question. Use them
 for the decisions where the likely next question is already known, so that one
 round settles two layers instead of one.

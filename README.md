@@ -32,7 +32,6 @@ for any other ideas.
    - always has a **comments** box. Use it to explain how you understand the
      question, to qualify the answer you ticked, or to say why none fits. You can
      tick an answer **and** comment;
-   - has an **"I'm guessing on this question"** checkbox;
    - is skipped when you leave its boxes empty.
 5. Use **Additional comments and ideas** at the end for anything else: ideas,
    concerns, missing questions, suggestions for the next round.

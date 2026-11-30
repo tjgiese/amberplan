@@ -10,7 +10,7 @@ writes:
   - rounds/<R>/responses/<R>_<github login>.md: one file per issue, the answers as
     submitted (a person who submitted twice gets _v2; the latest counts);
   - rounds/<R>/COLLECTED.md: per question, every answer (choice, comments,
-    guessing), then every "Additional comments and ideas" entry.
+    comments), then every "Additional comments and ideas" entry.
 The question text and options come from rounds/<R>/questions.yaml, so the
 collected file shows exactly what each person was asked. Needs PyYAML.
 """
@@ -24,7 +24,7 @@ import sys
 import yaml
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from make_form import followup_labels, L_CHOICE, L_COMMENTS, L_ANSWER, L_GUESS  # noqa: E402
+from make_form import followup_labels, L_CHOICE, L_COMMENTS, L_ANSWER  # noqa: E402
 
 EMPTY = "_No response_"
 
@@ -96,7 +96,6 @@ def main():
                 lines.append(f"- comments: {f.get(L_COMMENTS(qid), '') or '(none)'}")
             else:
                 lines.append(f"- answer: {f.get(L_ANSWER(qid), '') or '(none)'}")
-            lines.append(f"- guessing: {f.get(L_GUESS(qid), '') or '(none)'}")
             for label, text in followup_labels(q):
                 if f.get(label):
                     lines.append(f"- {label.split(' ')[0]} ({text}): {f[label]}")
@@ -121,17 +120,17 @@ def main():
                     tally[k] = tally.get(k, 0) + 1
             if tally:
                 out += ["Choices (not votes): " + ", ".join(f"{k} ×{n}" for k, n in sorted(tally.items())), ""]
-            out += ["| id | choice | comments | guessing |", "|----|--------|----------|----------|"]
+            out += ["| id | choice | comments |", "|----|--------|----------|"]
             for login, (f, _) in sorted(latest.items()):
                 ch, cm = f.get(L_CHOICE(qid), ""), f.get(L_COMMENTS(qid), "")
                 if (ch and not ch.startswith("No opinion")) or cm:
-                    out.append(f"| {login} | {cell(ch)} | {cell(cm)} | {cell(f.get(L_GUESS(qid)))} |")
+                    out.append(f"| {login} | {cell(ch)} | {cell(cm)} |")
         else:
-            out += ["| id | answer | guessing |", "|----|--------|----------|"]
+            out += ["| id | answer |", "|----|--------|"]
             for login, (f, _) in sorted(latest.items()):
                 ans = f.get(L_ANSWER(qid), "")
                 if ans:
-                    out.append(f"| {login} | {cell(ans)} | {cell(f.get(L_GUESS(qid)))} |")
+                    out.append(f"| {login} | {cell(ans)} |")
         out.append("")
     out += ["## Additional comments and ideas", ""]
     for login, (f, i) in sorted(latest.items()):
