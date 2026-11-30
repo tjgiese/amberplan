@@ -34,7 +34,9 @@ overview: |
   - For questions with **options**, tick the one box closest to your view. Every
     question also has a **comments** box: use it whenever you want to explain
     how you understand the question, qualify the option you ticked, or say why
-    none fits. You never need to tick "None of these" just to comment.
+    none fits. You never need to tick "None of these" just to comment. If a
+    question is unclear to you or outside your field, tick its last box; that
+    tells us the question needs more context, which is useful too.
   - Answers are not votes: the group reads the reasons, not a tally. If you are
     unsure, say so in the comments box.
   - To skip a question, leave its boxes empty.

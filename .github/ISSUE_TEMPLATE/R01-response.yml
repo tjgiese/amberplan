@@ -10,8 +10,8 @@ body:
 - type: markdown
   attributes:
     value: "## What this is\n\nWe are planning a rewrite of Amber/AmberTools: a fresh code base designed from\nthe start for GPU acceleration, QM/MM, machine-learning (ML) potentials, and\n**composite systems**, meaning simulations in which several regions, each\ndescribed by a different model (classical MM, quantum QM, or an ML potential),\ninteract with each other.\n\nNothing is decided yet. A first draft of architecture and coding guidelines\nexists ([docs/ARCHITECTURE.md](https://github.com/tjgiese/amberplan/blob/R01-baseline/docs/ARCHITECTURE.md)). It covers\nlow-level choices: how particle data are laid out in memory, how numerical\nprecision is handled, how plugins (for example external QM codes) are loaded,\nand how the code is documented. A review of that draft found that the\ndecisions that are hardest to change later sit above that level: what the\nfirst users need, how regions are described and coupled, how long-range\nelectrostatics treats QM and ML regions, how ML models are\
-      \ connected, and\nwhich existing Amber files and tools must keep working. This round asks about\nthose.\n\n## How to answer\n\n- **Answer the questions in your area; skip the rest.** Every question is\n  optional. Each one first explains the background, then asks.\n- For questions with **options**, tick the one box closest to your view. Every\n  question also has a **comments** box: use it whenever you want to explain\n  how you understand the question, qualify the option you ticked, or say why\n  none fits. You never need to tick \"None of these\" just to comment.\n- Answers are not votes: the group reads the reasons, not a tally. If you are\n  unsure, say so in the comments box.\n- To skip a question, leave its boxes empty.\n- Please answer **before reading other people's responses**.\n- Use the last box for **anything else**: ideas, concerns, missing questions,\n  suggestions for the next round.\n- Do not include confidential or licensed material you are not allowed to\n  share.\n\
-      \nAfter the round closes, all responses are collected, compared, and discussed\nin a group call. Questions the call cannot settle stay open for the next round.\n"
+      \ connected, and\nwhich existing Amber files and tools must keep working. This round asks about\nthose.\n\n## How to answer\n\n- **Answer the questions in your area; skip the rest.** Every question is\n  optional. Each one first explains the background, then asks.\n- For questions with **options**, tick the one box closest to your view. Every\n  question also has a **comments** box: use it whenever you want to explain\n  how you understand the question, qualify the option you ticked, or say why\n  none fits. You never need to tick \"None of these\" just to comment. If a\n  question is unclear to you or outside your field, tick its last box; that\n  tells us the question needs more context, which is useful too.\n- Answers are not votes: the group reads the reasons, not a tally. If you are\n  unsure, say so in the comments box.\n- To skip a question, leave its boxes empty.\n- Please answer **before reading other people's responses**.\n- Use the last box for **anything else**: ideas,\
+      \ concerns, missing questions,\n  suggestions for the next round.\n- Do not include confidential or licensed material you are not allowed to\n  share.\n\nAfter the round closes, all responses are collected, compared, and discussed\nin a group call. Questions the call cannot settle stay open for the next round.\n"
 - type: markdown
   attributes:
     value: '---
@@ -90,7 +90,7 @@ body:
   id: Q2-option
   attributes:
     label: 'Q2: your choice'
-    description: 'Tick ONE box: the option closest to your view, or "None of these". Leave every box unticked to skip the question.'
+    description: 'Tick ONE box: the option closest to your view, "None of these", or the last box if the question is unclear to you or outside your field. Leave every box unticked to skip the question.'
     options:
     - label: 'Q2-A: Single GPU: maximize the speed of one simulation on one GPU (like pmemd.cuda).'
       required: false
@@ -101,6 +101,8 @@ body:
     - label: 'Q2-D: Single GPU first, with data structures designed so that several GPUs or nodes can be added later.'
       required: false
     - label: None of these (explain in the comments box)
+      required: false
+    - label: I do not understand the context of the question, or it is outside my field of expertise
       required: false
 - type: textarea
   id: Q2-comments
@@ -161,7 +163,7 @@ body:
   id: Q4-option
   attributes:
     label: 'Q4: your choice'
-    description: 'Tick ONE box: the option closest to your view, or "None of these". Leave every box unticked to skip the question.'
+    description: 'Tick ONE box: the option closest to your view, "None of these", or the last box if the question is unclear to you or outside your field. Leave every box unticked to skip the question.'
     options:
     - label: 'Q4-A: In the coupling object between the two regions.'
       required: false
@@ -170,6 +172,8 @@ body:
     - label: 'Q4-C: In a separate boundary component, shared by all couplings, that owns all boundary corrections.'
       required: false
     - label: None of these (explain in the comments box)
+      required: false
+    - label: I do not understand the context of the question, or it is outside my field of expertise
       required: false
 - type: textarea
   id: Q4-comments
@@ -244,7 +248,7 @@ body:
   id: Q6-option
   attributes:
     label: 'Q6: your choice'
-    description: 'Tick ONE box: the option closest to your view, or "None of these". Leave every box unticked to skip the question.'
+    description: 'Tick ONE box: the option closest to your view, "None of these", or the last box if the question is unclear to you or outside your field. Leave every box unticked to skip the question.'
     options:
     - label: 'Q6-A: No: regions are fixed at setup for the whole run.'
       required: false
@@ -253,6 +257,8 @@ body:
     - label: 'Q6-C: Fixed in the first release, with data structures designed so adaptive regions can be added later.'
       required: false
     - label: None of these (explain in the comments box)
+      required: false
+    - label: I do not understand the context of the question, or it is outside my field of expertise
       required: false
 - type: textarea
   id: Q6-comments
@@ -304,7 +310,7 @@ body:
   id: Q7-option
   attributes:
     label: 'Q7: your choice'
-    description: 'Tick ONE box: the option closest to your view, or "None of these". Leave every box unticked to skip the question.'
+    description: 'Tick ONE box: the option closest to your view, "None of these", or the last box if the question is unclear to you or outside your field. Leave every box unticked to skip the question.'
     options:
     - label: 'Q7-A: Separate CUDA and HIP code.'
       required: false
@@ -317,6 +323,8 @@ body:
     - label: 'Q7-E: NVIDIA only for now.'
       required: false
     - label: None of these (explain in the comments box)
+      required: false
+    - label: I do not understand the context of the question, or it is outside my field of expertise
       required: false
 - type: textarea
   id: Q7-comments
@@ -362,7 +370,7 @@ body:
   id: Q8-option
   attributes:
     label: 'Q8: your choice'
-    description: 'Tick ONE box: the option closest to your view, or "None of these". Leave every box unticked to skip the question.'
+    description: 'Tick ONE box: the option closest to your view, "None of these", or the last box if the question is unclear to you or outside your field. Leave every box unticked to skip the question.'
     options:
     - label: 'Q8-A: Yes: identical input, build and hardware give bit-identical results.'
       required: false
@@ -371,6 +379,8 @@ body:
     - label: 'Q8-C: No: results must agree within stated tolerances, not bit for bit.'
       required: false
     - label: None of these (explain in the comments box)
+      required: false
+    - label: I do not understand the context of the question, or it is outside my field of expertise
       required: false
 - type: textarea
   id: Q8-comments
@@ -418,7 +428,7 @@ body:
   id: Q9-option
   attributes:
     label: 'Q9: your choice'
-    description: 'Tick ONE box: the option closest to your view, or "None of these". Leave every box unticked to skip the question.'
+    description: 'Tick ONE box: the option closest to your view, "None of these", or the last box if the question is unclear to you or outside your field. Leave every box unticked to skip the question.'
     options:
     - label: 'Q9-A: Per executable (build), for all regions.'
       required: false
@@ -427,6 +437,8 @@ body:
     - label: 'Q9-C: Per executable for MM; per region for QM and ML regions.'
       required: false
     - label: None of these (explain in the comments box)
+      required: false
+    - label: I do not understand the context of the question, or it is outside my field of expertise
       required: false
 - type: textarea
   id: Q9-comments
@@ -509,7 +521,7 @@ body:
   id: Q11-option
   attributes:
     label: 'Q11: your choice'
-    description: 'Tick ONE box: the option closest to your view, or "None of these". Leave every box unticked to skip the question.'
+    description: 'Tick ONE box: the option closest to your view, "None of these", or the last box if the question is unclear to you or outside your field. Leave every box unticked to skip the question.'
     options:
     - label: 'Q11-A: They take part in PME (Ewald embedding, as in sander''s QM/MM-Ewald).'
       required: false
@@ -518,6 +530,8 @@ body:
     - label: 'Q11-C: Both, as an option chosen per run.'
       required: false
     - label: None of these (explain in the comments box)
+      required: false
+    - label: I do not understand the context of the question, or it is outside my field of expertise
       required: false
 - type: textarea
   id: Q11-comments
@@ -596,7 +610,7 @@ body:
   id: Q13-option
   attributes:
     label: 'Q13: your choice'
-    description: 'Tick ONE box: the option closest to your view, or "None of these". Leave every box unticked to skip the question.'
+    description: 'Tick ONE box: the option closest to your view, "None of these", or the last box if the question is unclear to you or outside your field. Leave every box unticked to skip the question.'
     options:
     - label: 'Q13-A: Read the existing files (parm7, rst7, NetCDF) and keep the mdin namelist input.'
       required: false
@@ -605,6 +619,8 @@ body:
     - label: 'Q13-C: New file formats only, with converters from the existing Amber formats.'
       required: false
     - label: None of these (explain in the comments box)
+      required: false
+    - label: I do not understand the context of the question, or it is outside my field of expertise
       required: false
 - type: textarea
   id: Q13-comments
@@ -677,7 +693,7 @@ body:
   id: Q15-option
   attributes:
     label: 'Q15: your choice'
-    description: 'Tick ONE box: the option closest to your view, or "None of these". Leave every box unticked to skip the question.'
+    description: 'Tick ONE box: the option closest to your view, "None of these", or the last box if the question is unclear to you or outside your field. Leave every box unticked to skip the question.'
     options:
     - label: 'Q15-A: Yes: a full Python API that can drive a simulation step by step (OpenMM-style).'
       required: false
@@ -686,6 +702,8 @@ body:
     - label: 'Q15-C: No Python API in the first release, but designed so one can be added.'
       required: false
     - label: None of these (explain in the comments box)
+      required: false
+    - label: I do not understand the context of the question, or it is outside my field of expertise
       required: false
 - type: textarea
   id: Q15-comments

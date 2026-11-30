@@ -32,13 +32,15 @@ class NoAliasDumper(yaml.SafeDumper):
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 NONE_FITS = "None of these (explain in the comments box)"
+OUTSIDE = "I do not understand the context of the question, or it is outside my field of expertise"
 
 # Field labels (the collector reads answers back by these exact labels). Dropdowns have
 # no default and no "skip" entry: an untouched dropdown is a skipped one.
 def L_CHOICE(qid): return f"{qid}: your choice"
 def L_COMMENTS(qid): return f"{qid}: comments (optional)"
 def L_ANSWER(qid): return f"{qid}: your answer"
-CHOICE_HELP = ("Tick ONE box: the option closest to your view, or \"None of these\". "
+CHOICE_HELP = ("Tick ONE box: the option closest to your view, \"None of these\", or the last box "
+               "if the question is unclear to you or outside your field. "
                "Leave every box unticked to skip the question.")
 
 
@@ -59,7 +61,7 @@ def followup_fields(prefix, condition, followups):
         label = f"{prefix}.{n}" + (f" (only if you chose {condition})" if condition else "")
         if fu.get("type", "open") == "choice":
             fields.append(checkboxes(f"{prefix}-{n}".replace(".", "-"), label,
-                                     fu["question"] + " (Tick one.)", list(fu["options"]) + [NONE_FITS]))
+                                     fu["question"] + " (Tick one.)", list(fu["options"]) + [NONE_FITS, OUTSIDE]))
         else:
             fields.append({"type": "textarea", "id": f"{prefix}-{n}".replace(".", "-"),
                            "attributes": {"label": label, "description": fu["question"]},
@@ -96,7 +98,7 @@ def build(spec, repo_url):
         body.append({"type": "markdown", "attributes": {"value": intro}})
         if q["type"] == "choice":
             body.append(checkboxes(f"{qid}-option", L_CHOICE(qid), CHOICE_HELP,
-                                   [option_label(o) for o in q["options"]] + [NONE_FITS]))
+                                   [option_label(o) for o in q["options"]] + [NONE_FITS, OUTSIDE]))
             comment_label = L_COMMENTS(qid)
             comment_help = ("Optional. Explain how you understand the question, qualify the option "
                             "you picked, or say why none fits.")
