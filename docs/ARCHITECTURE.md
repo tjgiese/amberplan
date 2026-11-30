@@ -15,7 +15,13 @@ machine learning regions that can interact with each other."
 - **Notes (Claude)** blocks are Claude's comments and proposals. They are
   suggestions, not decisions.
 - **❓ Qn** marks an open question. Every open question is also listed in the
-  [Open questions register](#open-questions-register) at the end.
+  [Open questions register](#open-questions-register) at the end, with its status
+  (`OPEN`, `AGREED`, `CONFLICT`, `RESOLVED`, `DEFERRED`; see
+  [COORDINATING.md](COORDINATING.md)) and who has answered it.
+- **Answer — <id>** blocks are contributors' answers from a planning round, quoted
+  word for word, and **Proposed edit — <id>** blocks are their proposed text
+  changes. They are proposals until a group call resolves the question. The
+  [README](../README.md) explains how to contribute.
 
 The original guidelines carry this note, which applies to the whole document:
 
@@ -355,22 +361,22 @@ of the architecture before the next builds on it:
 
 ## Open questions register
 
-| Id | Question | Section |
-|----|----------|---------|
-| Q1 | Who are the first users, and which simulations must the first release run? | §1 |
-| Q2 | Scale target: single GPU, multi-GPU, or multi-node? | §1 |
-| Q3 | Which coupling schemes are required first? | §2 |
-| Q4 | Who prevents double counting at boundaries? | §2 |
-| Q5 | Can regions run on different devices, and who schedules the overlap? | §2 |
-| Q6 | Can regions change during a run (adaptive QM/MM)? | §2 |
-| Q7 | Portability layer: CUDA+HIP, HIP only, Kokkos, or SYCL? | §3 |
-| Q8 | Determinism: goal or non-goal? | §6 |
-| Q9 | Precision per region or per executable? | §6 |
-| Q10 | Licensing of runtime-loaded GPL plugins (legal advice) | §8 |
-| Q11 | QM/ML regions under PME, cutoff, or both? | §9 |
-| Q12 | Which ML model families and runtime come first? | §10 |
-| Q13 | Existing Amber file formats and mdin input? | §11 |
-| Q14 | What must keep working with ParmEd, AmberTools, ffpopt? | §11 |
-| Q15 | A Python API, and how much does it control? | §12 |
-| Q16 | How many executables (backend × precision × plugins)? | §14 |
-| Q17 | Is the phase order right; what is milestone 1's acceptance test? | §18 |
+| Id | Question | Section | Status | Answered by |
+|----|----------|---------|--------|-------------|
+| Q1 | Who are the first users, and which simulations must the first release run? | §1 | OPEN | |
+| Q2 | Scale target: single GPU, multi-GPU, or multi-node? | §1 | OPEN | |
+| Q3 | Which coupling schemes are required first? | §2 | OPEN | |
+| Q4 | Who prevents double counting at boundaries? | §2 | OPEN | |
+| Q5 | Can regions run on different devices, and who schedules the overlap? | §2 | OPEN | |
+| Q6 | Can regions change during a run (adaptive QM/MM)? | §2 | OPEN | |
+| Q7 | Portability layer: CUDA+HIP, HIP only, Kokkos, or SYCL? | §3 | OPEN | |
+| Q8 | Determinism: goal or non-goal? | §6 | OPEN | |
+| Q9 | Precision per region or per executable? | §6 | OPEN | |
+| Q10 | Licensing of runtime-loaded GPL plugins (legal advice) | §8 | OPEN | |
+| Q11 | QM/ML regions under PME, cutoff, or both? | §9 | OPEN | |
+| Q12 | Which ML model families and runtime come first? | §10 | OPEN | |
+| Q13 | Existing Amber file formats and mdin input? | §11 | OPEN | |
+| Q14 | What must keep working with ParmEd, AmberTools, ffpopt? | §11 | OPEN | |
+| Q15 | A Python API, and how much does it control? | §12 | OPEN | |
+| Q16 | How many executables (backend × precision × plugins)? | §14 | OPEN | |
+| Q17 | Is the phase order right; what is milestone 1's acceptance test? | §18 | OPEN | |
