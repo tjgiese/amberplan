@@ -73,9 +73,14 @@ def main():
     a = ap.parse_args()
     rdir = pathlib.Path(a.round_dir)
     spec = yaml.safe_load((rdir / "questions.yaml").read_text(encoding="utf-8"))
+    issues = json.loads(pathlib.Path(a.from_json).read_text()) if a.from_json else fetch(a.repo, spec["round"])
+    collect(rdir, spec, issues)
+
+
+def collect(rdir, spec, issues):
+    """Write the response files and COLLECTED.md; return {login: (fields, issue)} (latest each)."""
     rnd = spec["round"]
-    issues = json.loads(pathlib.Path(a.from_json).read_text()) if a.from_json else fetch(a.repo, rnd)
-    issues.sort(key=lambda i: i["createdAt"])
+    issues = sorted(issues, key=lambda i: i["createdAt"])
     (rdir / "responses").mkdir(exist_ok=True)
 
     count, latest = {}, {}
@@ -139,6 +144,7 @@ def main():
             out += [f"### {login} ({i['url']})", "", t, ""]
     (rdir / "COLLECTED.md").write_text("\n".join(out), encoding="utf-8")
     print(f"wrote {len(issues)} response file(s) and {rdir / 'COLLECTED.md'}")
+    return latest
 
 
 if __name__ == "__main__":

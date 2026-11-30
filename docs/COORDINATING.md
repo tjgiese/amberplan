@@ -1,8 +1,7 @@
 # Coordinating a planning round
 
-Numbers marked "(default)" are starting values the group may change; record any
-change in the round's `MEETING.md`. Claude Code in this repository can do the
-mechanical parts.
+Numbers marked "(default)" are starting values the group may change (`amberplan.yaml`); record any
+change in the round's `DECISIONS.md`.
 
 ## Roles
 
@@ -25,86 +24,75 @@ mechanical parts.
 Only a call (or the decision-maker) sets `RESOLVED` or `DEFERRED`. Tallies are not
 votes: report how many answered and their reasons.
 
-## 1. Prepare a round
+## The round in five commands
 
-1. Update `docs/ARCHITECTURE.md` (only the coordinator edits it between rounds).
-2. Write `rounds/RNN/questions.yaml` (copy the previous round's as a template):
-   - `overview`: what the plan is now, in plain language, for someone who has not
-     followed the work; what was decided in earlier rounds; how to answer;
-   - per question: `background` that explains the topic to a non-specialist
-     (what the terms mean, why it matters, what depends on it), the `question`, and
-     for real choices, `options` with keys (`Q8-A`, …) worded so each option stands
-     on its own. Open questions have no options. For a question carried over in
-     `CONFLICT`, summarize the recorded positions neutrally in its background.
-3. Ask one or two people who have not seen the questions to read the form and say
-   where they got lost. Fix the wording.
-4. Generate the form:
-   `python3 tools/make_form.py rounds/RNN --repo-url https://github.com/<owner>/<repo>`.
-   Remove the previous round's form from `.github/ISSUE_TEMPLATE/` so only the
-   current round's form is offered.
-5. Commit, push, tag `git tag RNN-baseline && git push --tags` (the form links to
-   the design at this tag), and announce the round with its closing date (default:
-   two weeks).
-6. **The questions never change during a round.** A correction goes into
-   `rounds/RNN/ERRATA.md` and is announced; people answer it in their comments.
+The repository is named once, in `amberplan.yaml`. Every command works on the
+latest round folder (`rounds/RNN` with the highest NN); you never type a round name.
+Each command that changes files commits and pushes them (add `--no-push` to skip).
 
-## 2. Collect responses
+| When | Command | What it does |
+|------|---------|--------------|
+| questions ready | `python3 tools/round.py form` | builds the response form from `rounds/RNN/questions.yaml`; removes older forms |
+| round starts | `python3 tools/round.py open` | tags `RNN-baseline` (the form links to the design at this tag) and prints the announcement link |
+| round closes | `python3 tools/round.py collect` | collects the responses into `rounds/RNN/` and **prints a prompt**: paste it into Claude Code in this repository |
+| after Claude's review | `python3 tools/round.py decide` | builds your decision form (coordinator only) |
+| after you submit it | `python3 tools/round.py close` | writes the decisions, updates the register, drafts the next round |
 
-After the closing date:
+### 1. Prepare and open
 
-1. `python3 tools/collect_responses.py rounds/RNN --repo <owner>/<repo>` writes one
-   file per submission to `rounds/RNN/responses/` (a second submission by the same
-   person gets `_v2`; the latest counts) and `rounds/RNN/COLLECTED.md` (every answer
-   per question, with the question and options as asked, then all additional
-   comments and ideas).
-2. Commit them. Close the round's issues (label them `collected`).
+Write `rounds/RNN/questions.yaml` (for the first round by hand; later rounds start
+from the draft `close` writes). Every question has a `background` a non-specialist
+can follow, the `question`, and for real choices `options` with keys (`Q8-A`, …).
+Optional `followups:` are explained below. Ask one or two people who have not seen
+it to read the form and say where they got lost. Then run `form`, check the form
+on GitHub, and run `open`. **The questions never change during a round**; a
+correction goes into `rounds/RNN/ERRATA.md` and is announced.
 
-## 3. Combine (synthesis)
+### 2. Collect, and let Claude review
 
-Ask Claude Code, in this repository:
+After the closing date run `collect`. It writes one file per response to
+`rounds/RNN/responses/`, all answers per question to `rounds/RNN/COLLECTED.md`,
+and prints the coordinator prompt (also saved as `rounds/RNN/coordinator-prompt.md`).
+Paste it into Claude Code in this repository. Claude acts as the coordinator and
+writes `rounds/RNN/SYNTHESIS.md` (for the group) and `rounds/RNN/coordinator.yaml`
+(for the decision form). It does three things:
 
-> Read rounds/RNN/COLLECTED.md and rounds/RNN/questions.yaml. Write
-> rounds/RNN/SYNTHESIS.md. Give every item an id (S-RNN-<n>). For each question:
-> group the answers by meaning, using both the chosen option and the comments
-> (people may pick the same option for different reasons, or different options for
-> the same reason), quoting contributors exactly, with their ids; state how many
-> answered and their reasons; propose a status (OPEN below 3 answers; AGREED or
-> CONFLICT otherwise); for a conflict, summarize the positions neutrally and label the
-> summary as yours. Then list the factual claims in the answers that should be
-> checked before the call, and the additional comments and ideas by topic, marking
-> ideas several people raised and proposed new questions. Invent nothing.
+- **synthesis:** groups the answers by meaning, quotes people, proposes a status;
+- **follow-up questions:** what the answers leave undecided, as a planner would ask
+  before freezing a design;
+- **internal review:** blocking and major problems in the design that nobody
+  raised, each with the question that would need answering.
 
-Review the synthesis, check the listed claims, and send it to everyone before the
-call. Consider presenting positions without names in the call, to limit pressure
-from seniority.
+Read `SYNTHESIS.md`, check the claims it lists, and send it to everyone before the
+call, if there is one.
 
-## 4. The call
+### 3. Decide by ticking boxes
 
-For each synthesis item discussed, record in `rounds/RNN/MEETING.md`:
+Run `decide`, then open the form "RNN decisions (coordinator only)" on GitHub. Per
+question it shows the answers' counts and Claude's summary, and offers:
 
-- the item id (S-RNN-<n>), and the decision in the group's words, or "left open" and
-  why;
-- who attended, who agreed, and any **dissent** (who, and their reason);
-- the new status;
-- the sources: the synthesis item, the round tag, and the response files.
+- the options (tick the one decided, or none);
+- a status: decided, conflict (carry over), deferred, or open (too few answers);
+- every comment people wrote, each with its author (tick the ones to keep);
+- Claude's follow-up questions (tick the ones to ask next round);
+- an optional note.
 
-**Absent contributors:** the minutes are sent to everyone; a decision stands unless
-someone objects within one week (default).
+At the end: people's additional ideas and Claude's review findings, to tick for
+next round, and an optional note. Submit it once.
 
-**Round limit:** a question still in `CONFLICT` after two rounds (default) goes to the
-decision-maker, whose decision is recorded with the positions and the reason.
+### 4. Close
 
-## 5. Close the round
+Run `close`. It writes `rounds/RNN/DECISIONS.md` (decisions, kept comments quoted
+and attributed, notes), updates the register at the end of `docs/ARCHITECTURE.md`,
+and writes the draft `rounds/R(NN+1)/questions.yaml`: questions in conflict or still
+open carry over with the kept comments in their background, and every ticked
+follow-up, idea and review finding becomes a draft question marked TODO. What is
+left for you: word the new questions, write the overview of what was decided, and
+update the design text in `docs/ARCHITECTURE.md`. Then start again at step 1.
 
-1. Update `docs/ARCHITECTURE.md` from `MEETING.md`: decisions (quoting the meeting,
-   with date, who agreed, dissent, sources); reasons for `DEFERRED` questions;
-   positions on questions still in `CONFLICT`; accepted text changes, crediting
-   their authors; new questions from the ideas, with the next free Q numbers.
-2. Record in `MEETING.md` what happened to each idea: a new question (its number), a
-   change to the design, or "considered, no action" with the reason.
-3. Update the register (status, "Answered by").
-4. Prepare the next round (step 1). The process ends when every question is
-   `RESOLVED` or `DEFERRED`; the plan then moves to implementation planning.
+Only the coordinator's decision (after the call, if there is one) sets a question
+`RESOLVED` or `DEFERRED`; a question still in conflict after two rounds (default)
+goes to the decision-maker.
 
 ## Identity and privacy
 
@@ -112,7 +100,7 @@ decision-maker, whose decision is recorded with the positions and the reason.
   areas (optional), the date they joined, and their role. No email addresses or
   other personal details go into the repository.
 - Withdrawal: on request, delete the person's issue, remove their files from the
-  current tree, and record the withdrawal in the round's `MEETING.md`; git history
+  current tree, and record the withdrawal in the round's `DECISIONS.md`; git history
   keeps old versions, so say so to the person.
 
 ## Follow-up questions

@@ -72,11 +72,14 @@ collect the responses, run the call, and close the round.
 |------|------------|---------------|
 | `docs/ARCHITECTURE.md` | The current design: guidelines, decisions, open questions | Coordinator, between rounds |
 | `rounds/R01/questions.yaml` | The round's overview, questions, background and options: the source of the form | Coordinator |
-| `.github/ISSUE_TEMPLATE/R01-response.yml` | The round's GitHub form, generated from `questions.yaml` | `tools/make_form.py` |
-| `rounds/R01/responses/R01_<login>.md` | One contributor's submitted answers | `tools/collect_responses.py` |
-| `rounds/R01/COLLECTED.md` | Every answer per question, and every comment and idea | `tools/collect_responses.py` |
-| `rounds/R01/SYNTHESIS.md` | Answers grouped by meaning; agreements, conflicts, ideas | Coordinator (with Claude) |
-| `rounds/R01/MEETING.md` | The call's decisions, dissent, and what stays open | Coordinator |
+| `amberplan.yaml` | The repository name (the only place it is written) and the defaults | Coordinator |
+| `.github/ISSUE_TEMPLATE/R01-response.yml` | The round's GitHub form, generated from `questions.yaml` | `tools/round.py form` |
+| `rounds/R01/responses/R01_<login>.md` | One contributor's submitted answers | `tools/round.py collect` |
+| `rounds/R01/COLLECTED.md` | Every answer per question, and every comment and idea | `tools/round.py collect` |
+| `rounds/R01/SYNTHESIS.md`, `coordinator.yaml` | Answers grouped by meaning, follow-up questions, review findings | Claude Code, from the prompt `collect` prints |
+| `.github/ISSUE_TEMPLATE/R01-decisions.yml` | The coordinator's decision form (tick boxes) | `tools/round.py decide` |
+| `rounds/R01/DECISIONS.md` | The round's decisions, kept comments and notes | `tools/round.py close` |
+| `rounds/R02/questions.yaml` | The next round's draft (carried-over and new questions) | `tools/round.py close`, then the coordinator |
 | `docs/COORDINATING.md` | How to run a round | Coordinator |
 | `CONTRIBUTORS.md` | Contributor ids (GitHub usernames), names and areas | Coordinator |
 | `LICENSE.md` | Terms for contributions (to be decided) | Coordinator |
