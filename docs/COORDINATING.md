@@ -43,7 +43,9 @@ Ask Claude Code, in this repository:
 
 > Read every response in rounds/RNN/responses/ (the highest version per contributor)
 > and rounds/RNN/BASELINE.md. Write rounds/RNN/SYNTHESIS.md: for each question, a
-> table of contributor id, option and their exact words; a status proposal (AGREED or
+> table of contributor id, the full text of the option they chose (options from
+> different sessions differ: group answers by meaning, never by letter), their
+> remarks and their exact words; a status proposal (AGREED or
 > CONFLICT); for conflicts, a short neutral summary of the positions. Then list every
 > proposed new question and every proposed edit with its author. Finally, collect
 > every entry of "Additional comments and ideas" from all responses into one section,

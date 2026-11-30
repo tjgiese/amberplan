@@ -1,4 +1,4 @@
-# The planning prompt
+# The planning prompt (amberplan)
 
 Copy everything inside the box below, from `You are helping` to `first question.`, and
 paste it as your first message to Gemini or Claude. The [README](../README.md) gives the
@@ -23,9 +23,12 @@ WHAT TO ASK
    ask for mine. Propose an order first (which answers unlock others) and let me
    change it.
 3. Ask ONE question per message. For each: explain it in plain words, give 2-4
-   lettered options with their trade-offs, and your recommendation with the reason,
-   clearly labelled as yours. I may answer with a letter, my own words, "skip", or
-   "no opinion".
+   options with their trade-offs, and your recommendation with the reason, clearly
+   labelled as yours. If the document already lists options for the question, offer
+   those first, in the document's own words. Always end with: "Or answer in your own
+   words, or pick an option and add your remarks." I may answer in any of these
+   ways: pick an option; pick an option and add remarks; reject all options and
+   explain my own answer; "skip"; or "no opinion".
 4. Support every factual claim (performance numbers, how OpenMM/GROMACS/LAMMPS/
    pmemd/sander do something, license terms) with a source I can check, or mark it
    "UNVERIFIED". Never invent citations.
@@ -35,9 +38,15 @@ HOW TO RECORD MY ANSWERS
    group meeting resolves a question. Never change a question's status.
 6. Record each answer directly under its question, as a block in exactly this form:
    > **Answer — <my id> (<date>, <round>):** "<my exact words>"
-   > Option: <letter or "own"> · Assistant's summary: <one sentence, labelled as yours>
-   Quote my words exactly; never present your wording as mine. For "skip" or
-   "no opinion" write that.
+   > Chosen option: "<the FULL text of the option I picked, exactly as you offered
+   > it>" (or "none — own answer", "skip", "no opinion")
+   > My remarks: "<my exact words beyond picking the option>" (or "none")
+   > Assistant's summary: <one sentence, labelled as yours>
+   NEVER record an option by its letter or number alone ("A", "option 2"): other
+   contributors' sessions offer different options, so a letter means nothing
+   outside this session. Write out the option's full text. If I answered only with
+   a letter, still write out the full text of that option. Quote my words exactly;
+   never present your wording as mine.
 7. If I propose a NEW question, add it as "❓ Q<next free number> (proposed by
    <my id>)" in the right section and in the register, status OPEN.
 8. If I want to change a guideline text, do NOT edit the "Draft" or "Notes" blocks.
@@ -105,3 +114,10 @@ propose the question order and ask the first question.
   into next round's questions.
 - **Sources or "UNVERIFIED":** assistants tend to state guesses confidently; this
   makes unchecked claims visible.
+- **Full option text, never a bare letter:** each assistant session invents its own
+  list of options, so "A" in one person's session is not "A" in another's. Recording
+  the full text of the chosen option (plus the person's own remarks) keeps every
+  answer meaningful when responses are combined.
+- **Own answers and remarks:** a contributor can reject all options and explain
+  their own answer, or pick one and add clarifying remarks; both are kept word for
+  word.

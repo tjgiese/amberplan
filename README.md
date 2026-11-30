@@ -1,4 +1,4 @@
-# newamber
+# amberplan
 
 Working area for the design of an Amber/AmberTools rewrite: a fresh C++/GPU code
 base for GPU acceleration, QM/MM, machine-learning models, and composite systems of
@@ -41,8 +41,17 @@ questions (❓ Q1, Q2, …) are answered by many contributors, in **rounds**:
    the round's `BASELINE.md`.
 6. Send the message.
 7. Gemini asks for your contributor id, your name and the date. Then it asks the
-   questions one at a time. Answer in your own words, or reply `skip` or
-   `no opinion`.
+   questions one at a time, each with a few suggested options. You can answer in
+   any of these ways:
+   - pick an option (for example `B`);
+   - pick an option and add your remarks (`B, but only for single-GPU runs because …`);
+   - reject all the options and explain your own answer in your own words;
+   - `skip` or `no opinion`.
+
+   Whatever you choose, the file records your exact words and the **full text** of
+   the option you picked, never just its letter. Other people's sessions offer
+   different options, so a bare "B" would mean nothing when everyone's answers are
+   combined.
 8. **Comments and ideas:** at any time, type a message that starts with `IDEA:`,
    for example `IDEA: we should benchmark against OpenMM on the same systems`.
    Gemini saves it word for word, with your id, in the section

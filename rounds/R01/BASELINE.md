@@ -1,4 +1,4 @@
-<!-- BASELINE round: R01 · from commit c20d11a + ideas section · date 2026-11-30 -->
+<!-- BASELINE round: R01 · from commit 4083b88 + answer-format update · date 2026-11-30 -->
 # Architecture & Coding Guidelines — Amber/AmberTools rewrite (working draft)
 
 **Status:** working draft for discussion. Nothing here is decided unless a
