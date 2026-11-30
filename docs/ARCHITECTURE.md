@@ -12,18 +12,20 @@ machine learning regions that can interact with each other."
 
 - **Draft** blocks are the operator's original guidelines, kept word for word
   and only regrouped by topic.
-- **Notes (Claude)** blocks are Claude's comments and proposals. They are
-  suggestions, not decisions.
+- **Notes (Claude)** blocks are one reviewer's comments and proposals (Claude's).
+  They are not recommendations to adopt: form your own view.
 - **❓ Qn** marks an open question. Every open question is also listed in the
   [Open questions register](#open-questions-register) at the end, with its status
   (`OPEN`, `AGREED`, `CONFLICT`, `RESOLVED`, `DEFERRED`; see
   [COORDINATING.md](COORDINATING.md)) and who has answered it.
-- **Idea C-<id>-<n>** entries in [Additional comments and ideas](#additional-comments-and-ideas)
-  are contributors' comments and ideas for the next round, kept apart from answers.
-- **Answer — <id>** blocks are contributors' answers from a planning round, quoted
-  word for word, and **Proposed edit — <id>** blocks are their proposed text
-  changes. They are proposals until a group call resolves the question. The
-  [README](../README.md) explains how to contribute.
+- **Options with keys** (for example `Q8-A`) are listed under the questions that are
+  real choices. Contributors answer with a key or with their own answer ("Other").
+  Open-ended questions have no options.
+- Contributors' answers, ideas and proposed edits are **not** written into this
+  document: each contributor's are kept in their own response file in
+  `rounds/<round>/responses/` (see the [README](../README.md)). Between rounds the
+  coordinator records here the positions on questions still in `CONFLICT`, the
+  decisions of the group call, and the outcome of each idea.
 
 The original guidelines carry this note, which applies to the whole document:
 
@@ -54,6 +56,11 @@ designed before the kernel rules are applied.
 - ❓ **Q2 Scale target.** Single-GPU throughput (like pmemd.cuda), multi-GPU on
   one node, or multi-node domain decomposition? This changes neighbor lists,
   communication, and how regions spread across devices.
+  Options (answer with one key, or "Other" in your own words):
+  - **Q2-A** Single GPU: maximize throughput on one GPU (like pmemd.cuda).
+  - **Q2-B** Several GPUs in one node.
+  - **Q2-C** Multi-node domain decomposition (MPI across nodes).
+  - **Q2-D** Single GPU first, with data structures designed so that B or C can be added later.
 
 ---
 
@@ -85,11 +92,19 @@ Open questions:
   come later?
 - ❓ **Q4 Double counting.** Who prevents double counting at boundaries: the
   coupling object, or each region's model?
+  Options (answer with one key, or "Other" in your own words):
+  - **Q4-A** The coupling object between two regions removes double-counted terms.
+  - **Q4-B** Each region's model removes the terms it shares with its neighbours.
+  - **Q4-C** A separate boundary component, shared by the couplings, owns all boundary corrections.
 - ❓ **Q5 Region ↔ device mapping.** Can two regions run on different devices
   (for example, QM on CPU while MM runs on GPU), and who schedules the overlap?
 - ❓ **Q6 Can regions change during a run?** For example, adaptive QM/MM
   where atoms enter or leave the QM region. This decides whether region masks
   are fixed at setup or rebuilt during a run.
+  Options (answer with one key, or "Other" in your own words):
+  - **Q6-A** Regions are fixed at setup for the whole run.
+  - **Q6-B** Regions can change during a run (adaptive QM/MM) from the first release.
+  - **Q6-C** Fixed in the first release, with data structures designed so adaptive regions can be added later.
 
 ---
 
@@ -104,6 +119,11 @@ Open questions:
   than any single kernel optimization.
 - ❓ **Q7 Portability layer.** Separate CUDA and HIP code, one source through
   HIP, or a portability layer (Kokkos, SYCL)? This affects every kernel.
+  Options (answer with one key, or "Other" in your own words):
+  - **Q7-A** Separate CUDA and HIP code.
+  - **Q7-B** One source in HIP (compiled for both NVIDIA and AMD).
+  - **Q7-C** A portability layer: Kokkos.
+  - **Q7-D** A portability layer: SYCL.
 
 ---
 
@@ -170,8 +190,16 @@ function's name or signature (for example `accumulate_forces(...)` vs
 - ❓ **Q8 Determinism.** Should runs be bit-reproducible, as pmemd.cuda's
   fixed-point accumulation gives? Make it an explicit goal or an explicit
   non-goal, because it constrains every reduction.
+  Options (answer with one key, or "Other" in your own words):
+  - **Q8-A** Determinism is a goal: identical input, build and hardware give bit-identical results.
+  - **Q8-B** Determinism is a goal only for a reference build (for example CPU float64 or fixed point); fast builds may differ.
+  - **Q8-C** Determinism is a non-goal; results agree within stated tolerances.
 - ❓ **Q9 Precision per region or per executable?** If per region, the number
   of compiled combinations grows (see Q16).
+  Options (answer with one key, or "Other" in your own words):
+  - **Q9-A** Precision is chosen per executable (build).
+  - **Q9-B** Precision is chosen per region, at run time or at setup.
+  - **Q9-C** Per executable for MM; per region only for QM and ML regions.
 
 ---
 
@@ -226,6 +254,10 @@ they are updated within a step) and the step schedule.
 
 - ❓ **Q11 QM/ML regions under PME.** Do QM or ML regions take part in PME
   (QM/MM-Ewald, as sander does), use a cutoff, or both as options?
+  Options (answer with one key, or "Other" in your own words):
+  - **Q11-A** QM and ML regions take part in PME (Ewald embedding, as in sander's QM/MM-Ewald).
+  - **Q11-B** QM and ML regions see MM charges only within a cutoff.
+  - **Q11-C** Both, as an option chosen per run.
 
 ---
 
@@ -254,6 +286,10 @@ notice most.
 - ❓ **Q13 Existing Amber files.** Read parm7/prmtop, rst7/inpcrd and NetCDF
   trajectories as they are? Keep the mdin namelist input, or design a new
   input format (with a converter)?
+  Options (answer with one key, or "Other" in your own words):
+  - **Q13-A** Read existing Amber files (parm7, rst7, NetCDF) and keep the mdin namelist input.
+  - **Q13-B** Read existing Amber files; new input format, with a converter from mdin.
+  - **Q13-C** New file formats only, with converters from the existing Amber formats.
 - ❓ **Q14 Ecosystem.** What must keep working with ParmEd, AmberTools and
   ffpopt?
 - **Units:** one internal unit system, converted only at input/output and at
@@ -272,6 +308,10 @@ notice most.
 - ❓ **Q15 A Python API?** An OpenMM-style scripting interface would shape the
   orchestration layer (§4), so decide early whether there is one and how much
   it controls.
+  Options (answer with one key, or "Other" in your own words):
+  - **Q15-A** A full Python API that can drive a simulation step by step (OpenMM-style).
+  - **Q15-B** Thin Python bindings for setup and analysis only; the engine runs from an input file.
+  - **Q15-C** No Python API in the first release; designed so one can be added.
 
 ---
 
@@ -363,11 +403,10 @@ of the architecture before the next builds on it:
 
 ## Additional comments and ideas
 
-Comments, suggestions and ideas for the next round of planning, kept separate from
-answers to the open questions. Contributors add them by typing `IDEA: ...` during
-their session (see the [README](../README.md)). Each entry is quoted word for word
-and tagged with its author. The coordinator reviews them after each round; an idea
-can become a new question, a proposed edit, or be recorded as considered.
+Contributors' comments and ideas for the next round are kept in their response files
+(`IDEA` blocks), not here. After each round the coordinator collects them in the
+round's `SYNTHESIS.md`, and the group call decides what happens to each one (a new
+question, a proposed edit, or "considered, no action"); `MEETING.md` records it.
 
 _No entries yet._
 
