@@ -6,9 +6,9 @@ Usage:
 
 Writes .github/ISSUE_TEMPLATE/<R>-response.yml. Every question becomes:
   - a markdown block with its background (never part of the submitted issue);
-  - a dropdown of its options (choice questions) or an answer box (open questions);
-  - a "Comments or clarification" box, always present, independent of the choice;
-  - a confidence dropdown;
+  - a checkbox per option, tick one (choice questions), or an answer box (open questions);
+  - a "comments (optional)" box, always present, independent of the choice;
+  - an "I'm guessing on this question" checkbox;
   - its follow-up sub-questions, if any (see below).
 Follow-ups (optional in questions.yaml): an option may carry `followups:`, asked only of
 people who chose that option, and a question may carry `followups:`, asked of everyone
@@ -27,14 +27,29 @@ import yaml
 
 class NoAliasDumper(yaml.SafeDumper):
     """GitHub's form parser rejects YAML aliases (&id001 / *id001), which PyYAML emits for
-    shared objects such as the confidence list; write every object out in full."""
+    shared objects such as repeated option lists; write every object out in full."""
     def ignore_aliases(self, data):
         return True
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-NO_OPINION = "No opinion / skip"
 NONE_FITS = "None of these (explain in the comments box)"
-CONFIDENCE = ["Not stated", "Expert", "Informed", "Guessing"]
+GUESSING = "I'm guessing on this question"
+
+# Field labels (the collector reads answers back by these exact labels). Dropdowns have
+# no default and no "skip" entry: an untouched dropdown is a skipped one.
+def L_CHOICE(qid): return f"{qid}: your choice"
+def L_COMMENTS(qid): return f"{qid}: comments (optional)"
+def L_ANSWER(qid): return f"{qid}: your answer"
+def L_GUESS(qid): return f"{qid}: guessing?"
+CHOICE_HELP = ("Tick ONE box: the option closest to your view, or \"None of these\". "
+               "Leave every box unticked to skip the question.")
+GUESS_HELP = "Tick it if you are guessing; leave it unticked otherwise."
+
+
+def checkboxes(eid, label, help_text, labels):
+    return {"type": "checkboxes", "id": eid,
+            "attributes": {"label": label, "description": help_text,
+                           "options": [{"label": x, "required": False} for x in labels]}}
 
 
 def option_label(o):
@@ -47,11 +62,8 @@ def followup_fields(prefix, condition, followups):
     for n, fu in enumerate(followups, 1):
         label = f"{prefix}.{n}" + (f" (only if you chose {condition})" if condition else "")
         if fu.get("type", "open") == "choice":
-            fields.append({"type": "dropdown", "id": f"{prefix}-{n}".replace(".", "-"),
-                           "attributes": {"label": label, "description": fu["question"],
-                                          "options": [NO_OPINION] + list(fu["options"]) + [NONE_FITS],
-                                          "default": 0},
-                           "validations": {"required": False}})
+            fields.append(checkboxes(f"{prefix}-{n}".replace(".", "-"), label,
+                                     fu["question"] + " (Tick one.)", list(fu["options"]) + [NONE_FITS]))
         else:
             fields.append({"type": "textarea", "id": f"{prefix}-{n}".replace(".", "-"),
                            "attributes": {"label": label, "description": fu["question"]},
@@ -79,25 +91,26 @@ def build(spec, repo_url):
         intro = f"---\n## {qid}. {q['title']}\n\n{q['background'].strip()}\n\n**{q['question']}**"
         if q["type"] == "choice":
             intro += "\n\nOptions:\n" + "\n".join(f"- **{o['key']}** {o['text']}" for o in q["options"])
+        if q["type"] == "choice":
+            intro += (f"\n\n*To answer {qid}: tick one box in **{L_CHOICE(qid)}**, add comments if you "
+                      f"like, and tick **{GUESSING}** if you are guessing. To skip {qid}, leave its fields untouched.*")
+        else:
+            intro += (f"\n\n*To answer {qid}: write in **{L_ANSWER(qid)}**, and tick **{GUESSING}** if you are guessing. "
+                      f"To skip {qid}, leave its fields untouched.*")
         body.append({"type": "markdown", "attributes": {"value": intro}})
         if q["type"] == "choice":
-            body.append({"type": "dropdown", "id": f"{qid}-option",
-                         "attributes": {"label": f"{qid}: your choice",
-                                        "options": [NO_OPINION] + [option_label(o) for o in q["options"]] + [NONE_FITS],
-                                        "default": 0},
-                         "validations": {"required": False}})
-            comment_label = f"{qid}: comments or clarification"
+            body.append(checkboxes(f"{qid}-option", L_CHOICE(qid), CHOICE_HELP,
+                                   [option_label(o) for o in q["options"]] + [NONE_FITS]))
+            comment_label = L_COMMENTS(qid)
             comment_help = ("Optional. Explain how you understand the question, qualify the option "
                             "you picked, or say why none fits.")
         else:
-            comment_label = f"{qid}: your answer"
+            comment_label = L_ANSWER(qid)
             comment_help = "Optional. Answer in your own words."
         body.append({"type": "textarea", "id": f"{qid}-comments",
                      "attributes": {"label": comment_label, "description": comment_help},
                      "validations": {"required": False}})
-        body.append({"type": "dropdown", "id": f"{qid}-confidence",
-                     "attributes": {"label": f"{qid}: your confidence", "options": CONFIDENCE, "default": 0},
-                     "validations": {"required": False}})
+        body.append(checkboxes(f"{qid}-guess", L_GUESS(qid), GUESS_HELP, [GUESSING]))
         for o in q.get("options", []) if q["type"] == "choice" else []:
             if o.get("followups"):
                 body.append({"type": "markdown",

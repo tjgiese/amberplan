@@ -27,12 +27,13 @@ for any other ideas.
 3. Read the overview at the top: it explains what the plan is and how to answer.
 4. Answer the questions in your area; every question is optional. Each question:
    - first explains the background, then asks;
-   - has a **choice** of suggested answers (for questions that are choices) or an
-     **answer** box (for open questions);
-   - always has a **Comments or clarification** box. Use it to explain how you
-     understand the question, to qualify the answer you picked, or to say why none
-     fits. You can pick an answer **and** comment;
-   - asks how **confident** you are (expert, informed or guessing).
+   - lists suggested answers, each with a checkbox: tick one (for questions that are
+     choices), or has an **answer** box (for open questions);
+   - always has a **comments** box. Use it to explain how you understand the
+     question, to qualify the answer you ticked, or to say why none fits. You can
+     tick an answer **and** comment;
+   - has an **"I'm guessing on this question"** checkbox;
+   - is skipped when you leave its boxes empty.
 5. Use **Additional comments and ideas** at the end for anything else: ideas,
    concerns, missing questions, suggestions for the next round.
 6. Tick the statement box and click **Create**. Your answers are saved as an issue

@@ -10,8 +10,8 @@ body:
 - type: markdown
   attributes:
     value: "## What this is\n\nWe are planning a rewrite of Amber/AmberTools: a fresh code base designed from\nthe start for GPU acceleration, QM/MM, machine-learning (ML) potentials, and\n**composite systems**, meaning simulations in which several regions, each\ndescribed by a different model (classical MM, quantum QM, or an ML potential),\ninteract with each other.\n\nNothing is decided yet. A first draft of architecture and coding guidelines\nexists ([docs/ARCHITECTURE.md](https://github.com/tjgiese/amberplan/blob/R01-baseline/docs/ARCHITECTURE.md)). It covers\nlow-level choices: how particle data are laid out in memory, how numerical\nprecision is handled, how plugins (for example external QM codes) are loaded,\nand how the code is documented. A review of that draft found that the\ndecisions that are hardest to change later sit above that level: what the\nfirst users need, how regions are described and coupled, how long-range\nelectrostatics treats QM and ML regions, how ML models are\
-      \ connected, and\nwhich existing Amber files and tools must keep working. This round asks about\nthose.\n\n## How to answer\n\n- **Answer the questions in your area; skip the rest.** Every question is\n  optional. Each one first explains the background, then asks.\n- For questions with **options**, pick the one closest to your view. Every\n  question also has a **Comments or clarification** box: use it whenever you\n  want to explain how you understand the question, qualify the option you\n  picked, or say why none fits. You never need to pick \"none\" just to comment.\n- Say how **confident** you are (expert, informed, guessing). Answers are not\n  votes: the group reads the reasons, not a tally.\n- Please answer **before reading other people's responses**.\n- Use the last box for **anything else**: ideas, concerns, missing questions,\n  suggestions for the next round.\n- Do not include confidential or licensed material you are not allowed to\n  share.\n\nAfter the round closes, all\
-      \ responses are collected, compared, and discussed\nin a group call. Questions the call cannot settle stay open for the next round.\n"
+      \ connected, and\nwhich existing Amber files and tools must keep working. This round asks about\nthose.\n\n## How to answer\n\n- **Answer the questions in your area; skip the rest.** Every question is\n  optional. Each one first explains the background, then asks.\n- For questions with **options**, tick the one box closest to your view. Every\n  question also has a **comments** box: use it whenever you want to explain\n  how you understand the question, qualify the option you ticked, or say why\n  none fits. You never need to tick \"None of these\" just to comment.\n- Tick **\"I'm guessing on this question\"** when you are guessing. Answers are\n  not votes: the group reads the reasons, not a tally.\n- To skip a question, leave its boxes empty.\n- Please answer **before reading other people's responses**.\n- Use the last box for **anything else**: ideas, concerns, missing questions,\n  suggestions for the next round.\n- Do not include confidential or licensed material you are not allowed\
+      \ to\n  share.\n\nAfter the round closes, all responses are collected, compared, and discussed\nin a group call. Questions the call cannot settle stay open for the next round.\n"
 - type: markdown
   attributes:
     value: '---
@@ -34,7 +34,10 @@ body:
       simulations that must work first.
 
 
-      **Who are the first users, and which three or four kinds of simulation must the first release run? Examples: plain biomolecular MD at pmemd.cuda speed; QM/MM free-energy calculations; ML/MM simulations with an ML potential for part of the system.**'
+      **Who are the first users, and which three or four kinds of simulation must the first release run? Examples: plain biomolecular MD at pmemd.cuda speed; QM/MM free-energy calculations; ML/MM simulations with an ML potential for part of the system.**
+
+
+      *To answer Q1: write in **Q1: your answer**, and tick **I''m guessing on this question** if you are guessing. To skip Q1, leave its fields untouched.*'
 - type: textarea
   id: Q1-comments
   attributes:
@@ -42,18 +45,14 @@ body:
     description: Optional. Answer in your own words.
   validations:
     required: false
-- type: dropdown
-  id: Q1-confidence
+- type: checkboxes
+  id: Q1-guess
   attributes:
-    label: 'Q1: your confidence'
+    label: 'Q1: guessing?'
+    description: Tick it if you are guessing; leave it unticked otherwise.
     options:
-    - Not stated
-    - Expert
-    - Informed
-    - Guessing
-    default: 0
-  validations:
-    required: false
+    - label: I'm guessing on this question
+      required: false
 - type: markdown
   attributes:
     value: '---
@@ -91,44 +90,45 @@ body:
 
       - **Q2-C** Multi-node domain decomposition (MPI across nodes).
 
-      - **Q2-D** Single GPU first, with data structures designed so that several GPUs or nodes can be added later.'
-- type: dropdown
+      - **Q2-D** Single GPU first, with data structures designed so that several GPUs or nodes can be added later.
+
+
+      *To answer Q2: tick one box in **Q2: your choice**, add comments if you like, and tick **I''m guessing on this question** if you are guessing. To skip Q2, leave its fields untouched.*'
+- type: checkboxes
   id: Q2-option
   attributes:
     label: 'Q2: your choice'
+    description: 'Tick ONE box: the option closest to your view, or "None of these". Leave every box unticked to skip the question.'
     options:
-    - No opinion / skip
-    - 'Q2-A: Single GPU: maximize the speed of one simulation on one GPU (like pmemd.cuda).'
-    - 'Q2-B: Several GPUs in one node, sharing one simulation.'
-    - 'Q2-C: Multi-node domain decomposition (MPI across nodes).'
-    - 'Q2-D: Single GPU first, with data structures designed so that several GPUs or nodes can be added later.'
-    - None of these (explain in the comments box)
-    default: 0
-  validations:
-    required: false
+    - label: 'Q2-A: Single GPU: maximize the speed of one simulation on one GPU (like pmemd.cuda).'
+      required: false
+    - label: 'Q2-B: Several GPUs in one node, sharing one simulation.'
+      required: false
+    - label: 'Q2-C: Multi-node domain decomposition (MPI across nodes).'
+      required: false
+    - label: 'Q2-D: Single GPU first, with data structures designed so that several GPUs or nodes can be added later.'
+      required: false
+    - label: None of these (explain in the comments box)
+      required: false
 - type: textarea
   id: Q2-comments
   attributes:
-    label: 'Q2: comments or clarification'
+    label: 'Q2: comments (optional)'
     description: Optional. Explain how you understand the question, qualify the option you picked, or say why none fits.
   validations:
     required: false
-- type: dropdown
-  id: Q2-confidence
+- type: checkboxes
+  id: Q2-guess
   attributes:
-    label: 'Q2: your confidence'
+    label: 'Q2: guessing?'
+    description: Tick it if you are guessing; leave it unticked otherwise.
     options:
-    - Not stated
-    - Expert
-    - Informed
-    - Guessing
-    default: 0
-  validations:
-    required: false
+    - label: I'm guessing on this question
+      required: false
 - type: markdown
   attributes:
     value: "---\n## Q3. Coupling schemes between regions\n\nIn a composite system, each region has its own model, and the regions\nmust interact. The common ways for a QM or ML region to \"see\" its MM\nsurroundings are:\n- **mechanical embedding:** the regions interact only through classical\n  MM terms; the QM or ML calculation does not see the MM charges;\n- **electrostatic embedding:** the MM point charges enter the QM (or ML)\n  calculation, so the QM electrons are polarized by the environment;\n- **polarizable embedding:** the MM region is itself polarizable and\n  responds to the QM region.\nSeparately, the total energy can be composed **additively** (QM region +\nMM region + an explicit coupling term) or **subtractively**, as in ONIOM\n(whole system at the low level, plus the high-level minus low-level\nenergy of the inner region). Each scheme needs different data to flow\nbetween regions, so the architecture has to know which ones it must\nsupport.\n\n**Which coupling schemes must\
-      \ the first releases support, and which can come later?**"
+      \ the first releases support, and which can come later?**\n\n*To answer Q3: write in **Q3: your answer**, and tick **I'm guessing on this question** if you are guessing. To skip Q3, leave its fields untouched.*"
 - type: textarea
   id: Q3-comments
   attributes:
@@ -136,18 +136,14 @@ body:
     description: Optional. Answer in your own words.
   validations:
     required: false
-- type: dropdown
-  id: Q3-confidence
+- type: checkboxes
+  id: Q3-guess
   attributes:
-    label: 'Q3: your confidence'
+    label: 'Q3: guessing?'
+    description: Tick it if you are guessing; leave it unticked otherwise.
     options:
-    - Not stated
-    - Expert
-    - Informed
-    - Guessing
-    default: 0
-  validations:
-    required: false
+    - label: I'm guessing on this question
+      required: false
 - type: markdown
   attributes:
     value: '---
@@ -181,39 +177,39 @@ body:
 
       - **Q4-B** In each region''s model: each model removes the terms it shares with its neighbours.
 
-      - **Q4-C** In a separate boundary component, shared by all couplings, that owns all boundary corrections.'
-- type: dropdown
+      - **Q4-C** In a separate boundary component, shared by all couplings, that owns all boundary corrections.
+
+
+      *To answer Q4: tick one box in **Q4: your choice**, add comments if you like, and tick **I''m guessing on this question** if you are guessing. To skip Q4, leave its fields untouched.*'
+- type: checkboxes
   id: Q4-option
   attributes:
     label: 'Q4: your choice'
+    description: 'Tick ONE box: the option closest to your view, or "None of these". Leave every box unticked to skip the question.'
     options:
-    - No opinion / skip
-    - 'Q4-A: In the coupling object between the two regions.'
-    - 'Q4-B: In each region''s model: each model removes the terms it shares with its neighbours.'
-    - 'Q4-C: In a separate boundary component, shared by all couplings, that owns all boundary corrections.'
-    - None of these (explain in the comments box)
-    default: 0
-  validations:
-    required: false
+    - label: 'Q4-A: In the coupling object between the two regions.'
+      required: false
+    - label: 'Q4-B: In each region''s model: each model removes the terms it shares with its neighbours.'
+      required: false
+    - label: 'Q4-C: In a separate boundary component, shared by all couplings, that owns all boundary corrections.'
+      required: false
+    - label: None of these (explain in the comments box)
+      required: false
 - type: textarea
   id: Q4-comments
   attributes:
-    label: 'Q4: comments or clarification'
+    label: 'Q4: comments (optional)'
     description: Optional. Explain how you understand the question, qualify the option you picked, or say why none fits.
   validations:
     required: false
-- type: dropdown
-  id: Q4-confidence
+- type: checkboxes
+  id: Q4-guess
   attributes:
-    label: 'Q4: your confidence'
+    label: 'Q4: guessing?'
+    description: Tick it if you are guessing; leave it unticked otherwise.
     options:
-    - Not stated
-    - Expert
-    - Informed
-    - Guessing
-    default: 0
-  validations:
-    required: false
+    - label: I'm guessing on this question
+      required: false
 - type: markdown
   attributes:
     value: '---
@@ -234,7 +230,10 @@ body:
       every step.
 
 
-      **Should two regions be able to run on different devices (for example QM on CPU and MM on GPU) at the same time? If yes, what should decide where each region runs?**'
+      **Should two regions be able to run on different devices (for example QM on CPU and MM on GPU) at the same time? If yes, what should decide where each region runs?**
+
+
+      *To answer Q5: write in **Q5: your answer**, and tick **I''m guessing on this question** if you are guessing. To skip Q5, leave its fields untouched.*'
 - type: textarea
   id: Q5-comments
   attributes:
@@ -242,18 +241,14 @@ body:
     description: Optional. Answer in your own words.
   validations:
     required: false
-- type: dropdown
-  id: Q5-confidence
+- type: checkboxes
+  id: Q5-guess
   attributes:
-    label: 'Q5: your confidence'
+    label: 'Q5: guessing?'
+    description: Tick it if you are guessing; leave it unticked otherwise.
     options:
-    - Not stated
-    - Expert
-    - Informed
-    - Guessing
-    default: 0
-  validations:
-    required: false
+    - label: I'm guessing on this question
+      required: false
 - type: markdown
   attributes:
     value: '---
@@ -281,39 +276,39 @@ body:
 
       - **Q6-B** Yes, from the first release (adaptive QM/MM).
 
-      - **Q6-C** Fixed in the first release, with data structures designed so adaptive regions can be added later.'
-- type: dropdown
+      - **Q6-C** Fixed in the first release, with data structures designed so adaptive regions can be added later.
+
+
+      *To answer Q6: tick one box in **Q6: your choice**, add comments if you like, and tick **I''m guessing on this question** if you are guessing. To skip Q6, leave its fields untouched.*'
+- type: checkboxes
   id: Q6-option
   attributes:
     label: 'Q6: your choice'
+    description: 'Tick ONE box: the option closest to your view, or "None of these". Leave every box unticked to skip the question.'
     options:
-    - No opinion / skip
-    - 'Q6-A: No: regions are fixed at setup for the whole run.'
-    - 'Q6-B: Yes, from the first release (adaptive QM/MM).'
-    - 'Q6-C: Fixed in the first release, with data structures designed so adaptive regions can be added later.'
-    - None of these (explain in the comments box)
-    default: 0
-  validations:
-    required: false
+    - label: 'Q6-A: No: regions are fixed at setup for the whole run.'
+      required: false
+    - label: 'Q6-B: Yes, from the first release (adaptive QM/MM).'
+      required: false
+    - label: 'Q6-C: Fixed in the first release, with data structures designed so adaptive regions can be added later.'
+      required: false
+    - label: None of these (explain in the comments box)
+      required: false
 - type: textarea
   id: Q6-comments
   attributes:
-    label: 'Q6: comments or clarification'
+    label: 'Q6: comments (optional)'
     description: Optional. Explain how you understand the question, qualify the option you picked, or say why none fits.
   validations:
     required: false
-- type: dropdown
-  id: Q6-confidence
+- type: checkboxes
+  id: Q6-guess
   attributes:
-    label: 'Q6: your confidence'
+    label: 'Q6: guessing?'
+    description: Tick it if you are guessing; leave it unticked otherwise.
     options:
-    - Not stated
-    - Expert
-    - Informed
-    - Guessing
-    default: 0
-  validations:
-    required: false
+    - label: I'm guessing on this question
+      required: false
 - type: markdown
   attributes:
     value: '---
@@ -349,41 +344,43 @@ body:
 
       - **Q7-D** A portability layer: SYCL.
 
-      - **Q7-E** NVIDIA only for now.'
-- type: dropdown
+      - **Q7-E** NVIDIA only for now.
+
+
+      *To answer Q7: tick one box in **Q7: your choice**, add comments if you like, and tick **I''m guessing on this question** if you are guessing. To skip Q7, leave its fields untouched.*'
+- type: checkboxes
   id: Q7-option
   attributes:
     label: 'Q7: your choice'
+    description: 'Tick ONE box: the option closest to your view, or "None of these". Leave every box unticked to skip the question.'
     options:
-    - No opinion / skip
-    - 'Q7-A: Separate CUDA and HIP code.'
-    - 'Q7-B: One source in HIP, compiled for both NVIDIA and AMD.'
-    - 'Q7-C: A portability layer: Kokkos.'
-    - 'Q7-D: A portability layer: SYCL.'
-    - 'Q7-E: NVIDIA only for now.'
-    - None of these (explain in the comments box)
-    default: 0
-  validations:
-    required: false
+    - label: 'Q7-A: Separate CUDA and HIP code.'
+      required: false
+    - label: 'Q7-B: One source in HIP, compiled for both NVIDIA and AMD.'
+      required: false
+    - label: 'Q7-C: A portability layer: Kokkos.'
+      required: false
+    - label: 'Q7-D: A portability layer: SYCL.'
+      required: false
+    - label: 'Q7-E: NVIDIA only for now.'
+      required: false
+    - label: None of these (explain in the comments box)
+      required: false
 - type: textarea
   id: Q7-comments
   attributes:
-    label: 'Q7: comments or clarification'
+    label: 'Q7: comments (optional)'
     description: Optional. Explain how you understand the question, qualify the option you picked, or say why none fits.
   validations:
     required: false
-- type: dropdown
-  id: Q7-confidence
+- type: checkboxes
+  id: Q7-guess
   attributes:
-    label: 'Q7: your confidence'
+    label: 'Q7: guessing?'
+    description: Tick it if you are guessing; leave it unticked otherwise.
     options:
-    - Not stated
-    - Expert
-    - Informed
-    - Guessing
-    default: 0
-  validations:
-    required: false
+    - label: I'm guessing on this question
+      required: false
 - type: markdown
   attributes:
     value: '---
@@ -413,39 +410,39 @@ body:
 
       - **Q8-B** Only for a reference build (for example CPU double precision, or fixed point); fast builds may differ within stated tolerances.
 
-      - **Q8-C** No: results must agree within stated tolerances, not bit for bit.'
-- type: dropdown
+      - **Q8-C** No: results must agree within stated tolerances, not bit for bit.
+
+
+      *To answer Q8: tick one box in **Q8: your choice**, add comments if you like, and tick **I''m guessing on this question** if you are guessing. To skip Q8, leave its fields untouched.*'
+- type: checkboxes
   id: Q8-option
   attributes:
     label: 'Q8: your choice'
+    description: 'Tick ONE box: the option closest to your view, or "None of these". Leave every box unticked to skip the question.'
     options:
-    - No opinion / skip
-    - 'Q8-A: Yes: identical input, build and hardware give bit-identical results.'
-    - 'Q8-B: Only for a reference build (for example CPU double precision, or fixed point); fast builds may differ within stated tolerances.'
-    - 'Q8-C: No: results must agree within stated tolerances, not bit for bit.'
-    - None of these (explain in the comments box)
-    default: 0
-  validations:
-    required: false
+    - label: 'Q8-A: Yes: identical input, build and hardware give bit-identical results.'
+      required: false
+    - label: 'Q8-B: Only for a reference build (for example CPU double precision, or fixed point); fast builds may differ within stated tolerances.'
+      required: false
+    - label: 'Q8-C: No: results must agree within stated tolerances, not bit for bit.'
+      required: false
+    - label: None of these (explain in the comments box)
+      required: false
 - type: textarea
   id: Q8-comments
   attributes:
-    label: 'Q8: comments or clarification'
+    label: 'Q8: comments (optional)'
     description: Optional. Explain how you understand the question, qualify the option you picked, or say why none fits.
   validations:
     required: false
-- type: dropdown
-  id: Q8-confidence
+- type: checkboxes
+  id: Q8-guess
   attributes:
-    label: 'Q8: your confidence'
+    label: 'Q8: guessing?'
+    description: Tick it if you are guessing; leave it unticked otherwise.
     options:
-    - Not stated
-    - Expert
-    - Informed
-    - Guessing
-    default: 0
-  validations:
-    required: false
+    - label: I'm guessing on this question
+      required: false
 - type: markdown
   attributes:
     value: '---
@@ -477,39 +474,39 @@ body:
 
       - **Q9-B** Per region, chosen at setup.
 
-      - **Q9-C** Per executable for MM; per region for QM and ML regions.'
-- type: dropdown
+      - **Q9-C** Per executable for MM; per region for QM and ML regions.
+
+
+      *To answer Q9: tick one box in **Q9: your choice**, add comments if you like, and tick **I''m guessing on this question** if you are guessing. To skip Q9, leave its fields untouched.*'
+- type: checkboxes
   id: Q9-option
   attributes:
     label: 'Q9: your choice'
+    description: 'Tick ONE box: the option closest to your view, or "None of these". Leave every box unticked to skip the question.'
     options:
-    - No opinion / skip
-    - 'Q9-A: Per executable (build), for all regions.'
-    - 'Q9-B: Per region, chosen at setup.'
-    - 'Q9-C: Per executable for MM; per region for QM and ML regions.'
-    - None of these (explain in the comments box)
-    default: 0
-  validations:
-    required: false
+    - label: 'Q9-A: Per executable (build), for all regions.'
+      required: false
+    - label: 'Q9-B: Per region, chosen at setup.'
+      required: false
+    - label: 'Q9-C: Per executable for MM; per region for QM and ML regions.'
+      required: false
+    - label: None of these (explain in the comments box)
+      required: false
 - type: textarea
   id: Q9-comments
   attributes:
-    label: 'Q9: comments or clarification'
+    label: 'Q9: comments (optional)'
     description: Optional. Explain how you understand the question, qualify the option you picked, or say why none fits.
   validations:
     required: false
-- type: dropdown
-  id: Q9-confidence
+- type: checkboxes
+  id: Q9-guess
   attributes:
-    label: 'Q9: your confidence'
+    label: 'Q9: guessing?'
+    description: Tick it if you are guessing; leave it unticked otherwise.
     options:
-    - Not stated
-    - Expert
-    - Informed
-    - Guessing
-    default: 0
-  validations:
-    required: false
+    - label: I'm guessing on this question
+      required: false
 - type: markdown
   attributes:
     value: '---
@@ -532,7 +529,10 @@ body:
       experience, not to settle the legal question.
 
 
-      **What licensing constraints or experience should the plan take into account (for example, which external codes must be usable, and under which licenses)?**'
+      **What licensing constraints or experience should the plan take into account (for example, which external codes must be usable, and under which licenses)?**
+
+
+      *To answer Q10: write in **Q10: your answer**, and tick **I''m guessing on this question** if you are guessing. To skip Q10, leave its fields untouched.*'
 - type: textarea
   id: Q10-comments
   attributes:
@@ -540,18 +540,14 @@ body:
     description: Optional. Answer in your own words.
   validations:
     required: false
-- type: dropdown
-  id: Q10-confidence
+- type: checkboxes
+  id: Q10-guess
   attributes:
-    label: 'Q10: your confidence'
+    label: 'Q10: guessing?'
+    description: Tick it if you are guessing; leave it unticked otherwise.
     options:
-    - Not stated
-    - Expert
-    - Informed
-    - Guessing
-    default: 0
-  validations:
-    required: false
+    - label: I'm guessing on this question
+      required: false
 - type: markdown
   attributes:
     value: '---
@@ -585,39 +581,39 @@ body:
 
       - **Q11-B** They see the MM charges only within a cutoff.
 
-      - **Q11-C** Both, as an option chosen per run.'
-- type: dropdown
+      - **Q11-C** Both, as an option chosen per run.
+
+
+      *To answer Q11: tick one box in **Q11: your choice**, add comments if you like, and tick **I''m guessing on this question** if you are guessing. To skip Q11, leave its fields untouched.*'
+- type: checkboxes
   id: Q11-option
   attributes:
     label: 'Q11: your choice'
+    description: 'Tick ONE box: the option closest to your view, or "None of these". Leave every box unticked to skip the question.'
     options:
-    - No opinion / skip
-    - 'Q11-A: They take part in PME (Ewald embedding, as in sander''s QM/MM-Ewald).'
-    - 'Q11-B: They see the MM charges only within a cutoff.'
-    - 'Q11-C: Both, as an option chosen per run.'
-    - None of these (explain in the comments box)
-    default: 0
-  validations:
-    required: false
+    - label: 'Q11-A: They take part in PME (Ewald embedding, as in sander''s QM/MM-Ewald).'
+      required: false
+    - label: 'Q11-B: They see the MM charges only within a cutoff.'
+      required: false
+    - label: 'Q11-C: Both, as an option chosen per run.'
+      required: false
+    - label: None of these (explain in the comments box)
+      required: false
 - type: textarea
   id: Q11-comments
   attributes:
-    label: 'Q11: comments or clarification'
+    label: 'Q11: comments (optional)'
     description: Optional. Explain how you understand the question, qualify the option you picked, or say why none fits.
   validations:
     required: false
-- type: dropdown
-  id: Q11-confidence
+- type: checkboxes
+  id: Q11-guess
   attributes:
-    label: 'Q11: your confidence'
+    label: 'Q11: guessing?'
+    description: Tick it if you are guessing; leave it unticked otherwise.
     options:
-    - Not stated
-    - Expert
-    - Informed
-    - Guessing
-    default: 0
-  validations:
-    required: false
+    - label: I'm guessing on this question
+      required: false
 - type: markdown
   attributes:
     value: '---
@@ -640,7 +636,10 @@ body:
       Supporting one family well first is easier than supporting all at once.
 
 
-      **Which ML potential families should be supported first, and why?**'
+      **Which ML potential families should be supported first, and why?**
+
+
+      *To answer Q12: write in **Q12: your answer**, and tick **I''m guessing on this question** if you are guessing. To skip Q12, leave its fields untouched.*'
 - type: textarea
   id: Q12-comments
   attributes:
@@ -648,18 +647,14 @@ body:
     description: Optional. Answer in your own words.
   validations:
     required: false
-- type: dropdown
-  id: Q12-confidence
+- type: checkboxes
+  id: Q12-guess
   attributes:
-    label: 'Q12: your confidence'
+    label: 'Q12: guessing?'
+    description: Tick it if you are guessing; leave it unticked otherwise.
     options:
-    - Not stated
-    - Expert
-    - Informed
-    - Guessing
-    default: 0
-  validations:
-    required: false
+    - label: I'm guessing on this question
+      required: false
 - type: markdown
   attributes:
     value: '---
@@ -689,39 +684,39 @@ body:
 
       - **Q13-B** Read the existing files; use a new input format, with a converter from mdin.
 
-      - **Q13-C** New file formats only, with converters from the existing Amber formats.'
-- type: dropdown
+      - **Q13-C** New file formats only, with converters from the existing Amber formats.
+
+
+      *To answer Q13: tick one box in **Q13: your choice**, add comments if you like, and tick **I''m guessing on this question** if you are guessing. To skip Q13, leave its fields untouched.*'
+- type: checkboxes
   id: Q13-option
   attributes:
     label: 'Q13: your choice'
+    description: 'Tick ONE box: the option closest to your view, or "None of these". Leave every box unticked to skip the question.'
     options:
-    - No opinion / skip
-    - 'Q13-A: Read the existing files (parm7, rst7, NetCDF) and keep the mdin namelist input.'
-    - 'Q13-B: Read the existing files; use a new input format, with a converter from mdin.'
-    - 'Q13-C: New file formats only, with converters from the existing Amber formats.'
-    - None of these (explain in the comments box)
-    default: 0
-  validations:
-    required: false
+    - label: 'Q13-A: Read the existing files (parm7, rst7, NetCDF) and keep the mdin namelist input.'
+      required: false
+    - label: 'Q13-B: Read the existing files; use a new input format, with a converter from mdin.'
+      required: false
+    - label: 'Q13-C: New file formats only, with converters from the existing Amber formats.'
+      required: false
+    - label: None of these (explain in the comments box)
+      required: false
 - type: textarea
   id: Q13-comments
   attributes:
-    label: 'Q13: comments or clarification'
+    label: 'Q13: comments (optional)'
     description: Optional. Explain how you understand the question, qualify the option you picked, or say why none fits.
   validations:
     required: false
-- type: dropdown
-  id: Q13-confidence
+- type: checkboxes
+  id: Q13-guess
   attributes:
-    label: 'Q13: your confidence'
+    label: 'Q13: guessing?'
+    description: Tick it if you are guessing; leave it unticked otherwise.
     options:
-    - Not stated
-    - Expert
-    - Informed
-    - Guessing
-    default: 0
-  validations:
-    required: false
+    - label: I'm guessing on this question
+      required: false
 - type: markdown
   attributes:
     value: '---
@@ -740,7 +735,10 @@ body:
       updated.
 
 
-      **Which tools and workflows must keep working with the new code, and which may change?**'
+      **Which tools and workflows must keep working with the new code, and which may change?**
+
+
+      *To answer Q14: write in **Q14: your answer**, and tick **I''m guessing on this question** if you are guessing. To skip Q14, leave its fields untouched.*'
 - type: textarea
   id: Q14-comments
   attributes:
@@ -748,18 +746,14 @@ body:
     description: Optional. Answer in your own words.
   validations:
     required: false
-- type: dropdown
-  id: Q14-confidence
+- type: checkboxes
+  id: Q14-guess
   attributes:
-    label: 'Q14: your confidence'
+    label: 'Q14: guessing?'
+    description: Tick it if you are guessing; leave it unticked otherwise.
     options:
-    - Not stated
-    - Expert
-    - Informed
-    - Guessing
-    default: 0
-  validations:
-    required: false
+    - label: I'm guessing on this question
+      required: false
 - type: markdown
   attributes:
     value: '---
@@ -787,39 +781,39 @@ body:
 
       - **Q15-B** Thin Python bindings for setup and analysis only; simulations run from an input file.
 
-      - **Q15-C** No Python API in the first release, but designed so one can be added.'
-- type: dropdown
+      - **Q15-C** No Python API in the first release, but designed so one can be added.
+
+
+      *To answer Q15: tick one box in **Q15: your choice**, add comments if you like, and tick **I''m guessing on this question** if you are guessing. To skip Q15, leave its fields untouched.*'
+- type: checkboxes
   id: Q15-option
   attributes:
     label: 'Q15: your choice'
+    description: 'Tick ONE box: the option closest to your view, or "None of these". Leave every box unticked to skip the question.'
     options:
-    - No opinion / skip
-    - 'Q15-A: Yes: a full Python API that can drive a simulation step by step (OpenMM-style).'
-    - 'Q15-B: Thin Python bindings for setup and analysis only; simulations run from an input file.'
-    - 'Q15-C: No Python API in the first release, but designed so one can be added.'
-    - None of these (explain in the comments box)
-    default: 0
-  validations:
-    required: false
+    - label: 'Q15-A: Yes: a full Python API that can drive a simulation step by step (OpenMM-style).'
+      required: false
+    - label: 'Q15-B: Thin Python bindings for setup and analysis only; simulations run from an input file.'
+      required: false
+    - label: 'Q15-C: No Python API in the first release, but designed so one can be added.'
+      required: false
+    - label: None of these (explain in the comments box)
+      required: false
 - type: textarea
   id: Q15-comments
   attributes:
-    label: 'Q15: comments or clarification'
+    label: 'Q15: comments (optional)'
     description: Optional. Explain how you understand the question, qualify the option you picked, or say why none fits.
   validations:
     required: false
-- type: dropdown
-  id: Q15-confidence
+- type: checkboxes
+  id: Q15-guess
   attributes:
-    label: 'Q15: your confidence'
+    label: 'Q15: guessing?'
+    description: Tick it if you are guessing; leave it unticked otherwise.
     options:
-    - Not stated
-    - Expert
-    - Informed
-    - Guessing
-    default: 0
-  validations:
-    required: false
+    - label: I'm guessing on this question
+      required: false
 - type: markdown
   attributes:
     value: '---
@@ -838,7 +832,10 @@ body:
       count further.
 
 
-      **Which executables (backend × precision × options) are needed, and which combinations are worth testing on every change?**'
+      **Which executables (backend × precision × options) are needed, and which combinations are worth testing on every change?**
+
+
+      *To answer Q16: write in **Q16: your answer**, and tick **I''m guessing on this question** if you are guessing. To skip Q16, leave its fields untouched.*'
 - type: textarea
   id: Q16-comments
   attributes:
@@ -846,18 +843,14 @@ body:
     description: Optional. Answer in your own words.
   validations:
     required: false
-- type: dropdown
-  id: Q16-confidence
+- type: checkboxes
+  id: Q16-guess
   attributes:
-    label: 'Q16: your confidence'
+    label: 'Q16: guessing?'
+    description: Tick it if you are guessing; leave it unticked otherwise.
     options:
-    - Not stated
-    - Expert
-    - Informed
-    - Guessing
-    default: 0
-  validations:
-    required: false
+    - label: I'm guessing on this question
+      required: false
 - type: markdown
   attributes:
     value: '---
@@ -876,7 +869,10 @@ body:
       with one model family; (4) composites with several regions.
 
 
-      **Is this order right? What should the first milestone''s acceptance test be (for example: which systems, matching which energies to how many digits, at what speed)?**'
+      **Is this order right? What should the first milestone''s acceptance test be (for example: which systems, matching which energies to how many digits, at what speed)?**
+
+
+      *To answer Q17: write in **Q17: your answer**, and tick **I''m guessing on this question** if you are guessing. To skip Q17, leave its fields untouched.*'
 - type: textarea
   id: Q17-comments
   attributes:
@@ -884,18 +880,14 @@ body:
     description: Optional. Answer in your own words.
   validations:
     required: false
-- type: dropdown
-  id: Q17-confidence
+- type: checkboxes
+  id: Q17-guess
   attributes:
-    label: 'Q17: your confidence'
+    label: 'Q17: guessing?'
+    description: Tick it if you are guessing; leave it unticked otherwise.
     options:
-    - Not stated
-    - Expert
-    - Informed
-    - Guessing
-    default: 0
-  validations:
-    required: false
+    - label: I'm guessing on this question
+      required: false
 - type: markdown
   attributes:
     value: '---
