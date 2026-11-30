@@ -46,7 +46,7 @@ body:
   id: Q1-confidence
   attributes:
     label: 'Q1: your confidence'
-    options: &id001
+    options:
     - Not stated
     - Expert
     - Informed
@@ -117,7 +117,11 @@ body:
   id: Q2-confidence
   attributes:
     label: 'Q2: your confidence'
-    options: *id001
+    options:
+    - Not stated
+    - Expert
+    - Informed
+    - Guessing
     default: 0
   validations:
     required: false
@@ -136,7 +140,11 @@ body:
   id: Q3-confidence
   attributes:
     label: 'Q3: your confidence'
-    options: *id001
+    options:
+    - Not stated
+    - Expert
+    - Informed
+    - Guessing
     default: 0
   validations:
     required: false
@@ -198,7 +206,11 @@ body:
   id: Q4-confidence
   attributes:
     label: 'Q4: your confidence'
-    options: *id001
+    options:
+    - Not stated
+    - Expert
+    - Informed
+    - Guessing
     default: 0
   validations:
     required: false
@@ -234,7 +246,11 @@ body:
   id: Q5-confidence
   attributes:
     label: 'Q5: your confidence'
-    options: *id001
+    options:
+    - Not stated
+    - Expert
+    - Informed
+    - Guessing
     default: 0
   validations:
     required: false
@@ -290,7 +306,11 @@ body:
   id: Q6-confidence
   attributes:
     label: 'Q6: your confidence'
-    options: *id001
+    options:
+    - Not stated
+    - Expert
+    - Informed
+    - Guessing
     default: 0
   validations:
     required: false
@@ -356,7 +376,11 @@ body:
   id: Q7-confidence
   attributes:
     label: 'Q7: your confidence'
-    options: *id001
+    options:
+    - Not stated
+    - Expert
+    - Informed
+    - Guessing
     default: 0
   validations:
     required: false
@@ -414,7 +438,11 @@ body:
   id: Q8-confidence
   attributes:
     label: 'Q8: your confidence'
-    options: *id001
+    options:
+    - Not stated
+    - Expert
+    - Informed
+    - Guessing
     default: 0
   validations:
     required: false
@@ -474,7 +502,11 @@ body:
   id: Q9-confidence
   attributes:
     label: 'Q9: your confidence'
-    options: *id001
+    options:
+    - Not stated
+    - Expert
+    - Informed
+    - Guessing
     default: 0
   validations:
     required: false
@@ -512,7 +544,11 @@ body:
   id: Q10-confidence
   attributes:
     label: 'Q10: your confidence'
-    options: *id001
+    options:
+    - Not stated
+    - Expert
+    - Informed
+    - Guessing
     default: 0
   validations:
     required: false
@@ -574,7 +610,11 @@ body:
   id: Q11-confidence
   attributes:
     label: 'Q11: your confidence'
-    options: *id001
+    options:
+    - Not stated
+    - Expert
+    - Informed
+    - Guessing
     default: 0
   validations:
     required: false
@@ -612,7 +652,11 @@ body:
   id: Q12-confidence
   attributes:
     label: 'Q12: your confidence'
-    options: *id001
+    options:
+    - Not stated
+    - Expert
+    - Informed
+    - Guessing
     default: 0
   validations:
     required: false
@@ -670,7 +714,11 @@ body:
   id: Q13-confidence
   attributes:
     label: 'Q13: your confidence'
-    options: *id001
+    options:
+    - Not stated
+    - Expert
+    - Informed
+    - Guessing
     default: 0
   validations:
     required: false
@@ -704,7 +752,11 @@ body:
   id: Q14-confidence
   attributes:
     label: 'Q14: your confidence'
-    options: *id001
+    options:
+    - Not stated
+    - Expert
+    - Informed
+    - Guessing
     default: 0
   validations:
     required: false
@@ -760,7 +812,11 @@ body:
   id: Q15-confidence
   attributes:
     label: 'Q15: your confidence'
-    options: *id001
+    options:
+    - Not stated
+    - Expert
+    - Informed
+    - Guessing
     default: 0
   validations:
     required: false
@@ -794,7 +850,11 @@ body:
   id: Q16-confidence
   attributes:
     label: 'Q16: your confidence'
-    options: *id001
+    options:
+    - Not stated
+    - Expert
+    - Informed
+    - Guessing
     default: 0
   validations:
     required: false
@@ -828,7 +888,11 @@ body:
   id: Q17-confidence
   attributes:
     label: 'Q17: your confidence'
-    options: *id001
+    options:
+    - Not stated
+    - Expert
+    - Informed
+    - Guessing
     default: 0
   validations:
     required: false
