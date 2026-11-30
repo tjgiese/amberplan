@@ -8,7 +8,13 @@ Writes .github/ISSUE_TEMPLATE/<R>-response.yml. Every question becomes:
   - a markdown block with its background (never part of the submitted issue);
   - a dropdown of its options (choice questions) or an answer box (open questions);
   - a "Comments or clarification" box, always present, independent of the choice;
-  - a confidence dropdown.
+  - a confidence dropdown;
+  - its follow-up sub-questions, if any (see below).
+Follow-ups (optional in questions.yaml): an option may carry `followups:`, asked only of
+people who chose that option, and a question may carry `followups:`, asked of everyone
+who answers it. Each follow-up is {question: <text>, type: open|choice, options: [<text>, ...]}.
+Issue forms cannot branch, so every follow-up is shown to everyone, labelled
+"<key>.<n> (only if you chose <key>)", and people skip the ones that do not apply.
 The form ends with an "Additional comments and ideas" box. Every field is optional.
 Needs PyYAML.
 """
@@ -26,6 +32,35 @@ CONFIDENCE = ["Not stated", "Expert", "Informed", "Guessing"]
 
 def option_label(o):
     return f"{o['key']}: {o['text']}"
+
+
+def followup_fields(prefix, condition, followups):
+    """The fields of one list of follow-ups; `prefix` is the option key or question id."""
+    fields = []
+    for n, fu in enumerate(followups, 1):
+        label = f"{prefix}.{n}" + (f" (only if you chose {condition})" if condition else "")
+        if fu.get("type", "open") == "choice":
+            fields.append({"type": "dropdown", "id": f"{prefix}-{n}".replace(".", "-"),
+                           "attributes": {"label": label, "description": fu["question"],
+                                          "options": [NO_OPINION] + list(fu["options"]) + [NONE_FITS],
+                                          "default": 0},
+                           "validations": {"required": False}})
+        else:
+            fields.append({"type": "textarea", "id": f"{prefix}-{n}".replace(".", "-"),
+                           "attributes": {"label": label, "description": fu["question"]},
+                           "validations": {"required": False}})
+    return fields
+
+
+def followup_labels(q):
+    """[(label, question text)] of a question's follow-ups, in form order (for the collector)."""
+    out = []
+    for o in q.get("options", []) if q["type"] == "choice" else []:
+        for n, fu in enumerate(o.get("followups", []), 1):
+            out.append((f"{o['key']}.{n} (only if you chose {o['key']})", fu["question"]))
+    for n, fu in enumerate(q.get("followups", []), 1):
+        out.append((f"{q['id']}.{n}", fu["question"]))
+    return out
 
 
 def build(spec, repo_url):
@@ -56,6 +91,14 @@ def build(spec, repo_url):
         body.append({"type": "dropdown", "id": f"{qid}-confidence",
                      "attributes": {"label": f"{qid}: your confidence", "options": CONFIDENCE, "default": 0},
                      "validations": {"required": False}})
+        for o in q.get("options", []) if q["type"] == "choice" else []:
+            if o.get("followups"):
+                body.append({"type": "markdown",
+                             "attributes": {"value": f"**Follow-up, only if you chose {o['key']}** ({o['text']})"}})
+                body += followup_fields(o["key"], o["key"], o["followups"])
+        if q.get("followups"):
+            body.append({"type": "markdown", "attributes": {"value": f"**Follow-up to {qid}**"}})
+            body += followup_fields(qid, None, q["followups"])
     body.append({"type": "markdown", "attributes": {"value": "---\n## Anything else"}})
     body.append({"type": "textarea", "id": "ideas",
                  "attributes": {"label": "Additional comments and ideas",

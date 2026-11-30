@@ -19,8 +19,12 @@ import json
 import pathlib
 import re
 import subprocess
+import sys
 
 import yaml
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from make_form import followup_labels  # noqa: E402
 
 EMPTY = "_No response_"
 
@@ -80,7 +84,11 @@ def main():
                 lines.append(f"- comments: {f.get(f'{qid}: comments or clarification', '') or '(none)'}")
             else:
                 lines.append(f"- answer: {f.get(f'{qid}: your answer', '') or '(none)'}")
-            lines += [f"- confidence: {f.get(f'{qid}: your confidence', '') or '(none)'}", ""]
+            lines.append(f"- confidence: {f.get(f'{qid}: your confidence', '') or '(none)'}")
+            for label, text in followup_labels(q):
+                if f.get(label):
+                    lines.append(f"- {label.split(' ')[0]} ({text}): {f[label]}")
+            lines.append("")
         lines += ["## Additional comments and ideas", "", f.get("Additional comments and ideas", "") or "(none)", ""]
         (rdir / "responses" / name).write_text("\n".join(lines), encoding="utf-8")
         latest[login] = (f, i)

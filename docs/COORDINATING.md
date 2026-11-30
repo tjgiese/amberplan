@@ -114,3 +114,34 @@ decision-maker, whose decision is recorded with the positions and the reason.
 - Withdrawal: on request, delete the person's issue, remove their files from the
   current tree, and record the withdrawal in the round's `MEETING.md`; git history
   keeps old versions, so say so to the person.
+
+## Follow-up questions
+
+GitHub issue forms cannot branch: every field is shown to everyone. A round's
+`questions.yaml` can still carry **follow-ups**:
+
+- under an option (`followups:` on the option): asked only of people who chose it.
+  The form labels them `<option key>.<n> (only if you chose <option key>)`, and
+  people skip the ones that do not apply;
+- under a question (`followups:` on the question): asked of everyone who answers it.
+
+Each follow-up is `{question: <text>, type: open|choice, options: [<text>, ...]}`.
+`tools/make_form.py` renders them after the question's confidence field, and
+`tools/collect_responses.py` lists the answered ones under the question. Use them
+for the decisions where the likely next question is already known, so that one
+round settles two layers instead of one.
+
+### For Madu: personal follow-ups (a possible later step)
+
+Not used yet (the coordinator's choice, 2026-11-30: pre-written follow-ups only
+for now). The idea: after someone submits a response issue, Claude drafts
+follow-up questions for that person from their own answers, the coordinator
+reviews them, and they are posted as a comment on that person's issue; the person
+replies there before the round closes. This is the closest to how Claude Code
+asks follow-up questions in a planning session, and it would settle more per
+round. If the repository moves to the ATTMOS organization, the ATTMOS GitHub and
+Claude infrastructure (for example a workflow triggered by a new response issue,
+with the coordinator approving each comment before it is posted) could run it.
+Open points: who reviews the drafted comments, how replies are collected
+(`collect_responses.py` reads issue bodies only today), and how privacy rules
+apply to the drafting step.
