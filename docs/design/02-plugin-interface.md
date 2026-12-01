@@ -175,26 +175,45 @@ flowchart LR
 - **Other languages.** A C interface can also be implemented in Fortran or
   reached from Python (`ctypes`); a C++ one cannot.
 
-The alternative is a C++ interface that passes `std::vector` and engine
-classes directly, with every plugin built by the same or a compatible
-compiler. This is roughly how LAMMPS's own plugins work (unverified, from
-memory). On Linux, where GCC and Clang share libstdc++, a compatible compiler
-is mostly enough. What it costs is narrower than "the same compiler":
+### Why not a C++ interface with a compatible-compiler rule?
 
-- **Prebuilt libraries inside a plugin.** A plugin linked to a prebuilt
-  library (libtorch, a vendor QM library) must match that library's
-  standard-library settings and the engine's at the same time; if they
-  differ (GCC's old and new string ABI), no build of the plugin satisfies
-  both.
-- **Build settings.** Debug or checked builds of the standard library
-  (`_GLIBCXX_DEBUG`) change container layouts; a debug plugin in a release
-  engine fails silently.
-- **Engine versions.** If engine classes cross the interface, adding a member
-  to one changes its layout, and every plugin must be rebuilt for each engine
-  version. Versioned C structs can grow without breaking plugins already
-  built.
-- **Other languages and platforms.** Fortran or Python cannot implement a C++
-  interface; macOS defaults to libc++ instead of libstdc++.
+A natural alternative is a C++ interface that passes `std::vector`, `std::string`
+and engine classes directly, and simply requires every plugin to be built
+with the same or a compatible compiler. This is roughly how LAMMPS's own
+plugins work (unverified, from memory). Requiring a compatible compiler is a
+reasonable rule, and on Linux, where GCC and Clang share the libstdc++
+standard library and libstdc++ stays backward compatible, it is mostly enough
+for plugins whose source you compile yourself. The C interface is still the
+better choice, for four reasons that a compiler rule does not cover:
+
+1. **Prebuilt libraries inside a plugin.** A plugin is often a thin layer
+   around a library that arrives already compiled: libtorch for an ML model,
+   a vendor's QM library. The plugin must match that library's
+   standard-library settings to talk to it, and the engine's settings to talk
+   to the engine. If the two differ (for example GCC's old and new
+   `std::string` layout, chosen by `_GLIBCXX_USE_CXX11_ABI`; older PyTorch
+   wheels used the old one, unverified), no build of the plugin satisfies
+   both. With a C interface the plugin matches only its library; the engine
+   sees plain C.
+2. **Build settings change container layouts.** Debug or checked builds of
+   the standard library (`_GLIBCXX_DEBUG`, sanitizer builds) lay out
+   `std::vector` differently. A plugin built that way and loaded into a
+   release engine reads garbage, with no error message. A C struct of
+   pointers and counts has one layout in every build.
+3. **Engine versions.** If engine classes cross the interface, adding one
+   member to one of them changes its layout, and every plugin must be rebuilt
+   for every engine version, including plugins whose authors have moved on.
+   A versioned C struct can grow (new fields at the end, a size or version
+   field at the front) without breaking plugins that are already built. This,
+   more than the compiler, is what a C++ interface ties a plugin to.
+4. **Other languages and platforms.** A Fortran QM code, or a Python model
+   reached through `ctypes`, can implement a C interface but not a C++ one.
+   macOS uses libc++ by default rather than libstdc++, so "compatible
+   compiler" means different things on different platforms.
+
+What the C interface costs, by comparison, is small and paid once: the
+header-only wrapper below, which gives plugin authors the same containers and
+spans on their side that the engine has on its side.
 
 ### The rules
 
