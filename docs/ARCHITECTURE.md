@@ -312,6 +312,11 @@ the operator on 2026-12-01):
   to a device kernel. That turns the draft's rule into something the compiler
   checks.
 
+**Draft (operator, 2026-12-01):**
+
+> Structs and classes should always store their data in c++ containers for memory safety. One should only use raw pointers when passing data through a C-style interface, which is usually limited to the interface between the program and external libraries/plugins and gpu.
+
+
 ---
 
 ## 4a. Topologies, replicas and sampling methods (new section)

@@ -253,28 +253,36 @@ decisions:
    the exclusions they use come from the shared topology.
 
 ```cpp
-// One possible shape (illustration only).
-struct Topology {                 // read-only, shared by all replicas
-    int natoms;
-    const double* charge;         // SoA arrays
-    const int*    type;
-    BondList bonds; AngleList angles; TorsionList torsions;
-    ExclusionList exclusions;
-    MoleculeList molecules;       // for MC barostat scaling
-    RegionList regions;           // common, A, B, QM, ML ...
+// One possible shape (illustration only). Classes own their data in C++
+// containers; raw pointers appear only when data is handed to a C interface
+// (a plugin, an external library, a GPU kernel).
+struct Topology {                     // read-only during a run, shared by all replicas
+    std::vector<double>   charge;     // SoA: one array per property
+    std::vector<int>      type;
+    std::vector<Bond>     bonds;
+    std::vector<Angle>    angles;
+    std::vector<Torsion>  torsions;
+    ExclusionList         exclusions;
+    std::vector<Molecule> molecules;  // for MC barostat scaling
+    std::vector<Region>   regions;    // common, A, B, QM, ML ...
 };
 
-struct State {                    // one per replica
-    double *x, *y, *z, *vx, *vy, *vz, *fx, *fy, *fz;
-    Box box;
-    double temperature, lambda;
-    NeighborList nlist;           // depends on this replica's coordinates
+struct State {                        // one per replica
+    std::vector<double> x, y, z, vx, vy, vz, fx, fy, fz;
+    Box          box;
+    double       temperature = 300.0;
+    double       lambda = 0.0;
+    NeighborList nlist;               // depends on this replica's coordinates
 };
 
-struct EnergyTerms {              // kept per provider and region
-    double by_region[MAX_REGIONS];
-    double dE_dlambda;
+struct EnergyTerms {                  // kept per provider and region
+    std::vector<double> by_region;
+    double dE_dlambda = 0.0;
 };
+
+// At a C interface (plugin, GPU kernel), pass views, not ownership:
+plugin.eval(handle, state.x.size(), state.x.data(), state.y.data(), state.z.data(),
+            /* ... */ state.fx.data(), state.fy.data(), state.fz.data());
 ```
 
 ## The survey questions
