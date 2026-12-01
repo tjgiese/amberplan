@@ -233,9 +233,9 @@ for (int step = 0; step < nsteps; ++step) {
   state, so batched replicas (Q24) mean one list per replica.
 - [Page 2](02-plugin-interface.md), **Q18**: "needs a neighbor list", its
   cutoff and format are capabilities.
-- [Page 4](04-multiple-qm-regions.md), **Q21**: periodic images for a QM region and
-  shifts in a neighbor list are the same information; who supplies one likely
-  supplies the other.
+- [Page 4](04-multiple-qm-regions.md), **Q21** (decided: the engine places link
+  atoms and supplies a QM region's periodic images): images and the shifts in
+  a neighbor list are the same information, from the same engine code.
 - **One index base inside the engine** (0-based), converted only at file
   input and output, means the contract states the base once and removes a
   class of plugin bugs.

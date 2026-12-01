@@ -1,7 +1,7 @@
 # 4. Several QM regions and polarizable force fields
 
-Survey questions: **Q4** (how embedded regions polarize each other),
-**Q21** (link atoms). Builds on the decided **Q3** (electrostatic embedding,
+Survey question: **Q4** (how embedded regions polarize each other). Decided:
+**Q21** (the engine places link atoms). Builds on the decided **Q3** (electrostatic embedding,
 additive, ONIOM possible) and **Q11** (long-range electrostatics), on
 [page 7](07-regions-and-coupling.md) and [page 8](08-long-range-electrostatics.md).
 
@@ -51,7 +51,7 @@ region the exchange with the engine is well understood:
 
 | The QM plugin receives | The QM plugin returns |
 |------------------------|-----------------------|
-| its atoms' coordinates (plus link atoms, Q21) | the energy: QM self-interaction plus interaction with the external potential |
+| its atoms' coordinates, plus the link atoms the engine placed (Q21, decided) | the energy: QM self-interaction plus interaction with the external potential |
 | the nearby MM point charges and their positions | forces on the QM atoms |
 | a description of the long-range potential (below) | forces on those nearby MM charges |
 
@@ -310,15 +310,15 @@ more get the better schemes.
 plugin supports, so mixing plugins needs clear rules about which scheme a run
 uses.
 
-## Link atoms (Q21)
+## Link atoms (Q21, decided)
 
 When a covalent bond crosses from a QM region into MM, the QM side is capped,
-usually with a hydrogen **link atom**. Q21 asks who places the link atoms and
-supplies periodic images of nearby MM charges to a plugin: **the engine**
-(every plugin sees the same boundary; plugins stay simple), **each plugin**
-(a QM code can use its own boundary treatment), or **the engine by default,
-with a plugin able to declare it does its own** (both, at the cost of two
-paths to test).
+usually with a hydrogen **link atom**. **The engine places the link atoms,
+not the QM plugin** (operator, 2026-12-01: "The engine does the link atom
+assignments, not the QM region. Everyone knows that."). The plugin receives
+them with its own atoms, and the engine splits the forces on them back onto
+the real atoms. The engine likewise hands the plugin the nearby MM charges at
+their nearest periodic positions.
 
 ## What else it affects
 
@@ -342,6 +342,3 @@ paths to test).
   self-consistency, exact integrals between regions, a single SCF over a
   super matrix, subtractive layers (ONIOM), or several of these chosen per
   run?
-- **Q21** Who should place link atoms and supply periodic images to a plugin:
-  the engine, each plugin, or the engine by default with a plugin able to do
-  its own?

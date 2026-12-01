@@ -29,7 +29,7 @@ show me the list of pages you changed and why before committing.
    them (background, question, options).
 3. `rounds/*/DECISIONS.md`, the "Decided" entries under questions in
    ARCHITECTURE.md, and the register's status column: what is already decided
-   (questions Q1–Q3 and Q5–Q17 were decided by the operator on 2026-11-30, Q29 on 2026-12-01). A decided question is described as decided, with the
+   (questions Q1–Q3 and Q5–Q17 were decided by the operator on 2026-11-30, Q21 and Q29 on 2026-12-01). A decided question is described as decided, with the
    decision, not as open.
 4. `docs/examples/`: code sketches supplied for discussion (ideas, not
    templates).

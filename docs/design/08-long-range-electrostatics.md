@@ -189,7 +189,7 @@ Whichever option is chosen:
 - [Several QM regions and polarizable force fields](04-multiple-qm-regions.md):
   how the surface charge layer and composite Ewald reach a QM plugin, and what
   changes with several QM regions or a polarizable force field (Q4); link atoms
-  (Q21).
+  are placed by the engine (Q21, decided).
 - [Numerical precision and determinism](09-precision-and-determinism.md):
   PME and SCF iterations both affect reproducibility (Q8).
 

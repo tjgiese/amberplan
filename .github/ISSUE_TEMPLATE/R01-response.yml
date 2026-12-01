@@ -276,66 +276,6 @@ body:
   attributes:
     value: '---
 
-      ## Q21. Link atoms and periodic images at a QM/MM boundary
-
-
-      When a covalent bond crosses the boundary between a QM (or ML) region and
-
-      the MM region, the QM side usually gets a "link atom" (often a hydrogen)
-
-      to cap the cut bond. In a periodic box the QM region also needs to know
-
-      where the nearest copies of nearby MM atoms are. If the engine places
-
-      link atoms and supplies periodic images, every plugin sees the same,
-
-      consistent boundary; if each plugin does it, plugins are more
-
-      self-contained but may disagree. This ties into Q4 (who removes
-
-      double-counted terms at boundaries).
-
-
-      **Who should place link atoms and supply periodic images to a plugin?**
-
-
-      Options:
-
-      - **Q21-A** The engine (its coupling or boundary component) places link atoms and supplies images.
-
-      - **Q21-B** Each plugin handles its own link atoms and periodic images.
-
-      - **Q21-C** The engine by default; a plugin may declare that it handles them itself.
-
-
-      *To answer Q21: tick one box in **Q21: your choice**, and add comments if you like. To skip Q21, leave its fields untouched.*'
-- type: checkboxes
-  id: Q21-option
-  attributes:
-    label: 'Q21: your choice'
-    description: 'Tick ONE box: the option closest to your view, "None of these", or the last box if the question is unclear to you or outside your field. Leave every box unticked to skip the question.'
-    options:
-    - label: 'Q21-A: The engine (its coupling or boundary component) places link atoms and supplies images.'
-      required: false
-    - label: 'Q21-B: Each plugin handles its own link atoms and periodic images.'
-      required: false
-    - label: 'Q21-C: The engine by default; a plugin may declare that it handles them itself.'
-      required: false
-    - label: None of these (explain in the comments box)
-      required: false
-    - label: I do not understand the context of the question, or it is outside my field of expertise
-      required: false
-- type: textarea
-  id: Q21-comments
-  attributes:
-    label: 'Q21: comments (optional)'
-    description: Optional. Explain how you understand the question, qualify the option you picked, or say why none fits.
-  validations:
-    required: false
-- type: markdown
-  attributes:
-    value: '---
-
       ## Q22. Topology and coordinates when a run has several replicas
 
 

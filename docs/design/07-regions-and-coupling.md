@@ -365,7 +365,7 @@ qm->init_fragment(qm_region);        // release 1 calls it once
 - [Topology, replicas and sampling methods](01-topology-replicas-sampling.md):
   alchemical regions A and B are weighted regions in the same graph.
 - [Several QM regions and polarizable force fields](04-multiple-qm-regions.md):
-  how embedded regions polarize each other (Q4), link atoms (Q21).
+  how embedded regions polarize each other (Q4); the engine places link atoms (Q21, decided).
 - [MPI rank groups](05-mpi-rank-groups.md): placement on ranks as well as devices
   (Q27).
 - [Long-range electrostatics](08-long-range-electrostatics.md): electrostatic

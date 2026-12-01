@@ -705,12 +705,11 @@ they are updated within a step) and the step schedule.
   - **Q20-A** The host always supplies one documented neighbor-list format.
   - **Q20-B** Plugins always build their own lists from positions and the periodic box.
   - **Q20-C** Each plugin declares which it wants: the host's list (in the documented format) or positions and box.
-- ❓ **Q21 Link atoms and periodic images.** Who places QM/MM link atoms and
-  supplies periodic images or shifts to a plugin?
-  Options (answer with one key, or "Other" in your own words):
-  - **Q21-A** The host (the coupling or boundary component of §2) places link atoms and supplies images or shifts.
-  - **Q21-B** Each plugin handles its own link atoms and periodic images.
-  - **Q21-C** The host by default; a plugin may declare that it handles them itself.
+- **Q21 Link atoms and periodic images** (removed from the survey).
+  - **Decided (operator, 2026-12-01):** "amberplan: Q21 should be removed. The engine does the link atom assignments, not the QM region. Everyone knows that."
+  - Note (Claude's): the engine also hands the plugin the nearby MM charges at
+    their nearest periodic positions, as in the one-region picture of design
+    page 4; plugins place no link atoms and build no images.
 
 ---
 
@@ -877,7 +876,7 @@ _No entries yet._
 | Q18 | Capability query: struct, key/value query, or both? | §8 | OPEN | |
 | Q19 | Conflicting ML runtime versions: workers, separate builds, or both? | §8 | OPEN | |
 | Q20 | Neighbor lists across the plugin interface: host, plugin, or declared? | §10 | OPEN | |
-| Q21 | Who places link atoms and periodic images: host, plugin, or declared? | §10 | OPEN | |
+| Q21 | Who places link atoms and periodic images: host, plugin, or declared? | §10 | RESOLVED (the engine) | operator (2026-12-01) |
 | Q22 | Topology and state with several replicas: shared, copied, or both? | §4a | OPEN | |
 | Q23 | Alchemical layout: shared atoms, independent copies, or both? | §4a | OPEN | |
 | Q24 | Replicas: one per process/GPU, batched on one GPU, or both? | §4a | OPEN | |

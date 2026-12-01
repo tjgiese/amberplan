@@ -148,27 +148,6 @@ questions:
       - key: Q20-C
         text: "Each plugin declares which it wants: the engine's list or coordinates and box."
 
-  - id: Q21
-    title: "Link atoms and periodic images at a QM/MM boundary"
-    type: choice
-    background: |
-      When a covalent bond crosses the boundary between a QM (or ML) region and
-      the MM region, the QM side usually gets a "link atom" (often a hydrogen)
-      to cap the cut bond. In a periodic box the QM region also needs to know
-      where the nearest copies of nearby MM atoms are. If the engine places
-      link atoms and supplies periodic images, every plugin sees the same,
-      consistent boundary; if each plugin does it, plugins are more
-      self-contained but may disagree. This ties into Q4 (who removes
-      double-counted terms at boundaries).
-    question: "Who should place link atoms and supply periodic images to a plugin?"
-    options:
-      - key: Q21-A
-        text: "The engine (its coupling or boundary component) places link atoms and supplies images."
-      - key: Q21-B
-        text: "Each plugin handles its own link atoms and periodic images."
-      - key: Q21-C
-        text: "The engine by default; a plugin may declare that it handles them itself."
-
   - id: Q22
     title: "Topology and coordinates when a run has several replicas"
     type: choice
