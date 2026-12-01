@@ -12,6 +12,9 @@ machine learning regions that can interact with each other."
 
 - **Draft** blocks are the operator's original guidelines, kept word for word
   and only regrouped by topic.
+- **Proposal (Gemini)** blocks are another AI model's proposals, supplied by the
+  operator on 2026-12-01 for discussion; kept word for word and split by topic.
+  Like the notes, they are input to discuss, not decisions.
 - **Notes (Claude)** blocks are one reviewer's comments and proposals (Claude's).
   They are not recommendations to adopt: form your own view.
 - **❓ Qn** marks an open question. Every open question is also listed in the
@@ -242,6 +245,67 @@ behind it, dispatched once per step.
   host can form a combined work. Get an answer before relying on this design.
   This note is not legal advice.
 
+**Proposal (Gemini):**
+
+> **1. Plugin Capability Querying (Post-Load Handshake)**
+> After loading a plugin (`dlopen` / `LoadLibrary` and creating a plugin instance handle), the host should be able to query what the plugin actually supports rather than assuming every interface field is implemented:
+>
+> * **Feature / capability flags:** Query whether the plugin implements **virial tensor** evaluation, **per-fragment energy** reporting, **PBC / periodic cell** handling, or **batched multi-fragment** evaluation.
+> * **Nonbond / neighbor list requirements:** Query whether the plugin **requires a nonbond/neighbor list** (`needs_neighbor_list`), its **cutoff radius** (if applicable), and its **preferred neighbor-list format / indexing / coordinate conventions**.
+> * **Fallback & validation behavior:** If a plugin reports it does not compute virials, the host can skip or zero/handle virial accumulation accordingly instead of relying on unimplemented outputs; if a required capability or format is unsupported, fail fast at setup time with a clear diagnostic.
+>
+> **3. Plugin Lifecycle, Multi-Fragment Batching & Input Config**
+>
+> * **Load once per plugin instance + `init_fragment` per fragment:**
+>   * Load the shared library once and initialize a plugin handle (`void*` or opaque handle) holding shared backend/model state and reusable scratch/batch buffers—**avoiding global singletons** that collide across multiple uses.
+>   * Call `init_fragment` for each fragment using that plugin, returning an integer `frag_id` (and optionally supporting a name/label for setup/logging/lookup).
+> * **Input-driven configuration:**
+>   * Support declarative plugin blocks (e.g., `plugins: [ [ name: "qm", file: libqm.so, fragments: [ [ name: "frag1", atoms: "@1-20,:3", charge: 0, multiplicity: 1, qmewald: 0 ] ] ] ]`).
+>   * Have the **host** parse the input file and resolve atom selections (like `"@1-20,:3"`) into concrete index arrays, passing plain C structs, pointers/counts, and key/value options (`key`/`value` pairs) across the `extern "C"` boundary while each plugin parses its own typed options internally.
+> * **Scale to hundreds of fragments:**
+>   * Keep per-fragment metadata lightweight, share heavy weights/buffers within the plugin handle, and batch evaluations across registered fragments inside `eval` rather than making hundreds of tiny unbatched calls.
+>
+> **4. Licensing Boundary, Version Isolation & Engine Alignment**
+>
+> * **Proprietary host vs. GPL/third-party plugins:** Keep the C ABI header self-contained with plain C structs, pointers/counts, and `void*` (no proprietary host headers, C++ classes, templates, or STL containers across the ABI) so plugins under GPL or other licenses can be built independently.
+> * **Pinned ML library conflicts:** When ML backends (PyTorch/LibTorch, TensorFlow, CUDA, Python) have conflicting pinned versions, use **separate out-of-process worker nodes with shared memory / IPC** behind the same C ABI pattern when step latency allows, or dedicated plugin/runtime builds when running a single pinned stack.
+> * **Core C++ & documentation alignment:** Keep host SoA layout, precision policies, non-allocating inner kernels, and Doxygen + Sphinx (`.rst` / `napoleon`) documentation conventions as working defaults open to revision as implementation and profiling progress.
+
+**Notes (Claude) on the Gemini proposal:**
+
+- **Capabilities complement the interface version** (above): the version says
+  which functions exist; the capabilities say which optional outputs a plugin
+  fills (virial, per-fragment energies, periodic cells, batching). One way to
+  keep this small: a single struct the plugin fills once at load, whose first
+  field is its own size, so later versions can add fields without breaking old
+  plugins.
+- **Fragments fit the region graph (§2):** one plugin instance per model, one
+  fragment per region using it, `frag_id` as the region's handle. Batching many
+  fragments in one `eval` call ties into who schedules the work (Q5).
+- **Missing capabilities:** a host fallback is only safe where one is defined;
+  for example, no virial means no constant-pressure run with that plugin, so the
+  host should refuse such a run at setup rather than silently use a zero virial.
+- **Selections resolved by the host:** `"@1-20,:3"` is Amber mask syntax; the
+  host owning it keeps one selection language for every plugin (and depends on
+  Q13's input decision).
+- **Out-of-process workers** cost a copy and a synchronization each step, and
+  lose zero-copy GPU passing (§10) unless device memory is shared between
+  processes (CUDA IPC). They also change how many executables are needed (Q16).
+- **Licensing:** a self-contained C header makes separate builds possible; it
+  does not by itself settle Q10.
+- ❓ **Q18 Capability query.** How does the host learn what a plugin supports?
+  Options (answer with one key, or "Other" in your own words):
+  - **Q18-A** One versioned struct of capability fields, filled by the plugin once at load.
+  - **Q18-B** A query function the host calls by name (key → value), for any capability.
+  - **Q18-C** A fixed struct for the core capabilities plus a key/value query for extensions.
+- ❓ **Q19 Conflicting ML runtime versions.** When two ML backends need
+  different pinned versions of PyTorch, TensorFlow, CUDA or Python, how do they
+  run in one simulation?
+  Options (answer with one key, or "Other" in your own words):
+  - **Q19-A** Out-of-process workers (shared memory / IPC) behind the same plugin interface.
+  - **Q19-B** One build per pinned stack; a simulation uses only plugins from that stack.
+  - **Q19-C** Both, chosen per plugin (in-process by default, a worker when versions conflict).
+
 ---
 
 ## 9. Long-range electrostatics with embedded regions (new section)
@@ -274,6 +338,41 @@ they are updated within a step) and the step schedule.
 - **Precision:** usually `float32` (see §6).
 - ❓ **Q12 Which ML model families come first** (MACE, DeePMD/qdpi, ANI/AIMNet,
   others), and through which runtime?
+
+**Proposal (Gemini):**
+
+> **2. Nonbond / Neighbor List Design & Unvalidated Reference Notes**
+> Different potentials and backends expect different neighbor representations (e.g., pair lists with shifts, jagged neighbor arrays, or self-built lists).
+>
+> * **Host-provided vs. plugin-built:** Allow a plugin to declare whether it wants a neighbor list supplied by the host (in a declared format/convention) or prefers raw coordinates/box vectors so it can build its own neighbor graph/list internally.
+> * **Explicit contracts:** Whenever a neighbor list crosses the C ABI, specify **index base** (0-based vs. 1-based), **directionality / half vs. full list**, **periodic shift conventions**, **cutoff**, and **physical units** explicitly in the ABI contract.
+> * **Unvalidated reference notes to verify before adopting:** Below are unvalidated architectural notes from another model summarizing how four external MD engines expose or handle neighbor/nonbond data. **Treat these strictly as unverified hypotheses—validate exact tensor shapes, index bases, bitmasks, units, and API details against the official code/docs of the target engine versions before relying on them:**
+>   * **OpenMM (`openmm-torch` / `ForceImpl`):** Reported as having no direct exposure of private GPU tile lists; receives positions and box vectors and may construct COO `edge_index` + periodic `shifts` internally (e.g., via NNPOps or custom cell-list kernels). *Needs verification against target OpenMM / `openmm-torch` version.*
+>   * **GROMACS (NNPot TorchScript):** Reported as unpacking cluster Verlet lists into tensors when `pair-cutoff > 0` (`atom-positions`, `pairs`, `shifts`, plus optional `mm-positions` / `mm-charges`). *Needs verification against target GROMACS version.*
+>   * **LAMMPS (`pair_style` / `ML-IAP`):** Reported as exposing `NeighList` structures (`inum`, `ilist`, `numneigh`, `firstneigh`), masking special-bond bits (`NEIGHMASK`), with ghost atoms carrying PBC shifts in coordinates. *Needs verification against target LAMMPS version and unit system.*
+>   * **AMBER (`sander` vs. `pmemd`):** Reported as having partial access in `sander` QM/MM / `EXTERN` / `InputNlist` bridges (converting 1-based Fortran indexing to 0-based C++ where needed) while `pmemd` GPU tile lists are private. *Needs verification against target AmberTools / `sander` version.*
+
+**Notes (Claude) on the Gemini proposal:**
+
+- This sharpens the neighbor-list bullet above. The four engine notes are
+  unverified and stay marked so; they belong with the prior art (§17) once
+  someone checks them against the engines' code.
+- **One index base inside the engine** (0-based), converted only at file input
+  and output, removes a class of plugin bugs; the contract then states it once.
+- Who handles QM/MM link atoms and periodic images interacts with Q4 (double
+  counting at boundaries): if the host places link atoms and images, every
+  plugin sees the same boundary.
+- ❓ **Q20 Neighbor lists across the plugin interface.**
+  Options (answer with one key, or "Other" in your own words):
+  - **Q20-A** The host always supplies one documented neighbor-list format.
+  - **Q20-B** Plugins always build their own lists from positions and the periodic box.
+  - **Q20-C** Each plugin declares which it wants: the host's list (in the documented format) or positions and box.
+- ❓ **Q21 Link atoms and periodic images.** Who places QM/MM link atoms and
+  supplies periodic images or shifts to a plugin?
+  Options (answer with one key, or "Other" in your own words):
+  - **Q21-A** The host (the coupling or boundary component of §2) places link atoms and supplies images or shifts.
+  - **Q21-B** Each plugin handles its own link atoms and periodic images.
+  - **Q21-C** The host by default; a plugin may declare that it handles them itself.
 
 ---
 
@@ -432,3 +531,7 @@ _No entries yet._
 | Q15 | A Python API, and how much does it control? | §12 | OPEN | |
 | Q16 | How many executables (backend × precision × plugins)? | §14 | OPEN | |
 | Q17 | Is the phase order right; what is milestone 1's acceptance test? | §18 | OPEN | |
+| Q18 | Capability query: struct, key/value query, or both? | §8 | OPEN | |
+| Q19 | Conflicting ML runtime versions: workers, separate builds, or both? | §8 | OPEN | |
+| Q20 | Neighbor lists across the plugin interface: host, plugin, or declared? | §10 | OPEN | |
+| Q21 | Who places link atoms and periodic images: host, plugin, or declared? | §10 | OPEN | |
