@@ -61,8 +61,9 @@ decision; each layer names the questions that decide it.
    replica exchange and λ schedules. It reads states and energies and never
    reaches into a provider's internals (Q25).
 6. **Scheduler.** Maps replicas and providers onto devices and processes (one
-   replica per GPU over MPI, or many replicas batched on one GPU) and orders
-   each step's work (§3, Q2, Q5, Q24).
+   replica per GPU over MPI, or many replicas batched on one GPU), gives each
+   provider its group of MPI ranks, and orders each step's work (§3, Q2, Q5,
+   Q24, Q27).
 
 What this buys: multisander-style and pmemd-style free-energy runs become two
 configurations of the same layers (§4a, Q23), and a plugin needs to know nothing
@@ -160,6 +161,75 @@ Open questions:
   - **Q7-B** One source in HIP (compiled for both NVIDIA and AMD).
   - **Q7-C** A portability layer: Kokkos.
   - **Q7-D** A portability layer: SYCL.
+
+**Proposal (Gemini): MPI rank groups for plugins** (supplied by the operator on
+2026-12-01; the code part is kept in
+[examples/gemini-abi-sketch.md](examples/gemini-abi-sketch.md), sketch 2):
+
+> **1. Designing the Plugin Interface for Rank Mappings & MPI Communicators**
+> You do not need two separate plugin interfaces or force plugin authors to write two implementations. Instead, keep one C ABI and make MPI support a queried capability paired with an explicit communicator (or a sentinel/null communicator when a rank is not part of that plugin's rank subset or when built without MPI).
+>
+> **How Rank Subsets Work in Practice**
+> Suppose MPI_COMM_WORLD has 128 ranks:
+>
+> Host MM calculation: Runs on ranks 1..8 (via an MPI_Comm split/subset containing ranks 1..8, while ranks 0 and 9..127 either sit idle during MM or do other work).
+>
+> QM/MM Plugin A: Assigned ranks 1..128 (e.g., MPI_COMM_WORLD or a communicator covering ranks 1..128).
+>
+> QM/MM Plugin B: Also assigned overlapping ranks (say 1..64). Because their rank sets overlap, the host serializes eval calls across overlapping plugins on those ranks—running Plugin A's eval to completion on its assigned ranks, then running Plugin B's eval on its assigned ranks.
+>
+> Non-overlapping work: Any work on disjoint rank sets (or overlapping with host MM on ranks 1..8 when MM is done or on other ranks) can be scheduled according to rank membership and barrier/reduction points.
+>
+> **Key C ABI Design Choices**
+> Query capabilities first (ext_get_capabilities):
+> Expose capability flags—such as EXT_CAP_MPI, EXT_CAP_VIRIAL, EXT_CAP_NEIGHBOR_LIST—so the host knows up front whether a plugin actually supports MPI communication (MPI_Comm).
+>
+> Validate rank assignments at setup time:
+> If the input config assigns multiple ranks (comm_size > 1) to a plugin that does not set EXT_CAP_MPI, fail immediately during setup (throwing an exception in the C++ host or returning a clear error code) rather than silently running duplicate serial work across ranks. Conversely, if a plugin is MPI-capable, pass it a valid MPI_Comm (created via MPI_Comm_split for that plugin's rank list) and MPI_COMM_NULL on ranks outside that plugin's rank range.
+>
+> Avoid raw MPI_Comm in the C header if the host is compiled without MPI:
+>
+> If both host and plugin are compiled with MPI, pass MPI_Comm (or void* pointing to an MPI_Comm / Fortran communicator handle as agreed by the ABI).
+>
+> Even cleaner for a mixed/optional-MPI C ABI: pass a void* mpi_comm_ptr (pointing to MPI_Comm when has_mpi != 0, or NULL when serial/no-MPI) alongside int mpi_rank and int mpi_size for that plugin's assigned group. That keeps the C ABI header independent of whether <mpi.h> is included in every translation unit.
+
+**Notes (Claude) on the MPI proposal:**
+
+- **One interface, MPI as a capability** fits Q18; the sketch's bitmask plus
+  a struct is one form of Q18-A or Q18-C.
+- **Moving data between rank groups costs every step.** If MM runs on 8 ranks
+  and a plugin on 128, the host must send coordinates to the plugin's ranks
+  and gather forces back, each step. Where the groups are placed relative to
+  GPUs and nodes decides whether that is cheap.
+- **The same mechanism serves replicas** (Q24): a replica is a rank group, and
+  each plugin then gets one communicator per replica.
+- **`eval` becomes a collective call:** every rank of a plugin's group must
+  call it, ranks outside the group must not, and an error on one rank must
+  reach all of them (each returns the same error), or the run hangs. The
+  interface has to state this.
+- **`void*` to an `MPI_Comm` only works if host and plugin use the same MPI
+  library build:** `MPI_Comm` is an integer in some MPI implementations and a
+  pointer in others. The Fortran handle (`MPI_Comm_c2f`) is a plain integer in
+  the header but has the same restriction. Recent MPI standard work on a
+  common ABI may ease this later; until then, the plugin and host must be built
+  against the same MPI.
+- **Overlapping groups run one after the other** (as Gemini says), so assigning
+  overlapping rank sets trades speed for simplicity; the scheduler (§0 layer 6)
+  needs the groups at setup to plan each step.
+- Gemini's example numbers 128 ranks as 1..128; MPI ranks run 0..127.
+- ❓ **Q27 Rank groups.** Can each force provider (the MM part, each plugin)
+  run on its own group of MPI ranks?
+  Options (answer with one key, or "Other" in your own words):
+  - **Q27-A** No: one rank group for the whole simulation; every provider uses all ranks.
+  - **Q27-B** Yes: each provider gets its own rank group from the input; the host moves coordinates and forces between groups.
+  - **Q27-C** One group in the first release, with data structures designed so per-provider groups can be added.
+- ❓ **Q28 MPI across the plugin interface.** How does an MPI-parallel plugin
+  receive its communicator, given that host and plugin must then share one MPI
+  library build?
+  Options (answer with one key, or "Other" in your own words):
+  - **Q28-A** A pointer to the `MPI_Comm` (`void*`), plus the group's rank and size.
+  - **Q28-B** The Fortran integer handle (`MPI_Comm_c2f`), plus the group's rank and size.
+  - **Q28-C** Plugins never receive a communicator: the host gathers each plugin's work onto one rank.
 
 ---
 
@@ -681,3 +751,5 @@ _No entries yet._
 | Q24 | Replicas: one per process/GPU, batched on one GPU, or both? | §4a | OPEN | |
 | Q25 | Which sampling methods first, which later? | §4a | OPEN | |
 | Q26 | Energy-only and per-region energies: required or optional? | §4a | OPEN | |
+| Q27 | Rank groups per force provider? | §3 | OPEN | |
+| Q28 | How an MPI plugin receives its communicator | §3 | OPEN | |

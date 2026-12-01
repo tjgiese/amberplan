@@ -377,3 +377,55 @@ int main() {
     return 0;
 }
 ```
+
+---
+
+## Sketch 2: capabilities and MPI rank groups (supplied by the operator, 2026-12-01)
+
+Kept word for word; the prose that came with it is in
+[ARCHITECTURE.md §3](../ARCHITECTURE.md#3-execution-model-backends-streams-and-scheduling-new-section).
+
+```c
+#ifndef EXT_FORCE_ABI_H
+#define EXT_FORCE_ABI_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum {
+    EXT_CAP_NONE          = 0U,
+    EXT_CAP_VIRIAL        = 1U << 0,
+    EXT_CAP_NEIGHBOR_LIST = 1U << 1,
+    EXT_CAP_MPI           = 1U << 2,
+    EXT_CAP_MULTI_FRAG    = 1U << 3
+} ext_capability_flags_t;
+
+typedef struct {
+    uint32_t capabilities;        /* bitmask of ext_capability_flags_t */
+    int needs_neighbor_list;      /* non-zero if host should supply neighbor list */
+    int preferred_nlist_format;   /* plugin-defined or agreed format enum */
+    double neighbor_cutoff;       /* cutoff distance if needs_neighbor_list != 0 */
+} ext_capabilities_t;
+
+typedef struct {
+    const char* name;
+    const char* model_path;
+    int has_mpi;                  /* 1 if MPI is active for this instance, 0 otherwise */
+    void* mpi_comm_ptr;           /* pointer to MPI_Comm (e.g. &comm), or NULL */
+    int group_rank;               /* rank within assigned communicator (0 if non-MPI) */
+    int group_size;               /* size of assigned communicator (1 if non-MPI) */
+} ext_plugin_init_t;
+
+typedef void* (*ext_create_fn)(const ext_plugin_init_t* cfg);
+typedef int   (*ext_get_caps_fn)(void* handle, ext_capabilities_t* out_caps);
+typedef void  (*ext_destroy_fn)(void* handle);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* EXT_FORCE_ABI_H */
+```
