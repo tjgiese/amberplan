@@ -233,7 +233,7 @@ for (int step = 0; step < nsteps; ++step) {
   state, so batched replicas (Q24) mean one list per replica.
 - [Page 2](02-plugin-interface.md), **Q18**: "needs a neighbor list", its
   cutoff and format are capabilities.
-- [Page 4](04-qmmm-boundary.md), **Q21**: periodic images for a QM region and
+- [Page 4](04-multiple-qm-regions.md), **Q21**: periodic images for a QM region and
   shifts in a neighbor list are the same information; who supplies one likely
   supplies the other.
 - **One index base inside the engine** (0-based), converted only at file

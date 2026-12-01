@@ -55,25 +55,32 @@ overview: |
 
 questions:
   - id: Q4
-    title: "Who prevents double counting at region boundaries"
+    title: "Several QM regions or a polarizable force field: how regions polarize each other"
     type: choice
     background: |
-      When two regions meet, some interactions would be counted twice if
-      nothing removes them: for example, an MM bond or angle term that spans
-      the boundary while the QM calculation already includes that interaction,
-      or MM charges right next to the QM region. Covalent bonds cut by the
-      boundary also need special treatment (link atoms, moving or removing
-      nearby charges). Somebody in the code has to own these corrections.
-      Putting them in one place makes them easier to verify; spreading them
-      out makes each model more self-contained.
-    question: "Where should the boundary corrections live?"
+      With electrostatic embedding, one QM region in fixed-charge MM is
+      computed once per step: it receives nearby MM point charges plus the
+      long-range potential (a surface layer of point charges, or composite
+      Ewald's grid of ambient potential) and returns its energy, its forces
+      and the forces on the nearby charges. When there are several QM regions,
+      or the MM force field is polarizable (induced dipoles), the pieces
+      polarize each other and must be brought to self-consistency. The
+      options differ in how much a QM plugin must expose: point charges and
+      fitted charges only, its basis and density, or its Fock and overlap
+      matrices. Explained, with code sketches, in
+      docs/design/04-multiple-qm-regions.md.
+    question: "How should several QM regions (and polarizable MM) polarize each other?"
     options:
       - key: Q4-A
-        text: "In the coupling object between the two regions."
+        text: "Fixed-charge analogues of the other regions (fitted charges, induced dipoles), iterated to self-consistency."
       - key: Q4-B
-        text: "In each region's model: each model removes the terms it shares with its neighbours."
+        text: "Exact atomic-orbital integrals between regions (unclear between ab initio and semiempirical methods)."
       - key: Q4-C
-        text: "In a separate boundary component, shared by all couplings, that owns all boundary corrections."
+        text: "Plugins return Fock and overlap for a given density; a coordinator runs one SCF over a block-diagonal super matrix."
+      - key: Q4-D
+        text: "Subtractive layers (ONIOM)."
+      - key: Q4-E
+        text: "Several of these, chosen per run, according to what each plugin reports it can do."
 
   - id: Q18
     title: "How the engine learns what a plugin can do"

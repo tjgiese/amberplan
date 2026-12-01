@@ -134,12 +134,21 @@ Open questions:
   (mechanical, electrostatic, polarizable; additive, subtractive)? Which can
   come later?
   - **Decided (operator, 2026-11-30):** Electrostatic embedding. Additive, but allow the flexibility to implement ONIOM.
-- ❓ **Q4 Double counting.** Who prevents double counting at boundaries: the
-  coupling object, or each region's model?
+- ❓ **Q4 Several QM regions and polarizable force fields.** (Reworded
+  2026-12-01 from the operator's explanation; the earlier wording, "who
+  prevents double counting at boundaries", was dropped as awkward.) With
+  electrostatic embedding (Q3) and the long-range routes of Q11, one QM region
+  in fixed-charge MM needs one QM calculation per step. When there are several
+  QM regions, or a polarizable force field, the pieces polarize each other:
+  how should they exchange that response? Explained on
+  [design page 4](design/04-multiple-qm-regions.md).
   Options (answer with one key, or "Other" in your own words):
-  - **Q4-A** The coupling object between two regions removes double-counted terms.
-  - **Q4-B** Each region's model removes the terms it shares with its neighbours.
-  - **Q4-C** A separate boundary component, shared by the couplings, owns all boundary corrections.
+  - **Q4-A** Each region is polarized by a fixed-charge analogue of the others (fitted charges, induced dipoles), iterated to self-consistency.
+  - **Q4-B** Regions interact through exact atomic-orbital integrals (unclear between ab initio and semiempirical methods).
+  - **Q4-C** QM plugins return Fock and overlap matrices for a given density; a coordinator runs one SCF over a block-diagonal super matrix.
+  - **Q4-D** Subtractive layers (ONIOM).
+  - **Q4-E** Several of these, chosen per run, with the plugin's capability layers reported through Q18.
+  - Operator's explanation, 2026-12-01 (verbatim, typos as written): "When doing electrostatic embedding, the QM region solves for the electronic configuration in the presence of an external electrostatic potential. In a traditional QM/MM calculation, it computes the self-interaction of the QM region and the interaction with the external potential represented by MM point charges. It returns the energy, the force of the QM atoms, and the forces of the nearby explicit point charges. Different methods could be implemented for the long-range contribution to the external potential. One way to do it is to have the main program calculate a surrounding surface layer of point charges that are chosen to represent the potential from the distant (and periodic) potential. Another way to do it is via the composite ewald method, which acts like a normal QM/MM electrostatic embedding scheme, but it also provides a FFT grid of "ambient potentials" that can look-up the value of the external potential at any point in space by using cardinal B-spline interpolation. If the QM region was an ab initio method, one would incorporate the long-range electrostatic potential integrating it on a molecular quadrature grid -- like a DFT calculation -- but unlike a DFT calculation, it contributes a static perturbation to the core hamiltonian matrix. Furthermore, when calculating the forces, the QM method must evaluate the QM charge density on a new grid using Cardinal B-splines. The composite ewald method can transform that FFT grid of QM charge density into force corrections applied to the MM atoms. I'd say the real question here is: what to do if there are multiple QM regions? What to do if there's a polarizable force field? One option is to polarize each QM region by a fixed charge analoge of the other QM (or polarizable MM) fragments. Other strategies would require the QM regions to explicitly interact with each other via "exact" atomic orbital integrals (which isn't entirely clear when one QM method is ab initio and the other is semiempirical). Another idea is to have an interface to the QM regions that literally return the Fock/Hamiltonian and overlap matrices when given a density matrix, so that a separate plugin can run a single SCF procedure in which the various QM regions correspond to block diagonals of a "super matrix" for the entire system. There are other possibilities as well. And maybe there are very different strategies that people might be interested in, like ONIOM."
 - ❓ **Q5 Region ↔ device mapping.** Can two regions run on different devices
   (for example, QM on CPU while MM runs on GPU), and who schedules the overlap?
   - **Decided (operator, 2026-11-30):** If everything can run on the GPU, then run everything on the GPU. The things on the CPU are the things that can't run on the GPU, or that the input file told to run on the CPU.
@@ -689,9 +698,8 @@ they are updated within a step) and the step schedule.
   someone checks them against the engines' code.
 - **One index base inside the engine** (0-based), converted only at file input
   and output, removes a class of plugin bugs; the contract then states it once.
-- Who handles QM/MM link atoms and periodic images interacts with Q4 (double
-  counting at boundaries): if the host places link atoms and images, every
-  plugin sees the same boundary.
+- Who handles QM/MM link atoms and periodic images: if the host places link
+  atoms and images, every plugin sees the same boundary.
 - ❓ **Q20 Neighbor lists across the plugin interface.**
   Options (answer with one key, or "Other" in your own words):
   - **Q20-A** The host always supplies one documented neighbor-list format.
@@ -852,7 +860,7 @@ _No entries yet._
 | Q1 | Who are the first users, and which simulations must the first release run? | §1 | RESOLVED | operator (2026-11-30) |
 | Q2 | Scale target: single GPU, multi-GPU, or multi-node? | §1 | RESOLVED | operator (2026-11-30) |
 | Q3 | Which coupling schemes are required first? | §2 | RESOLVED | operator (2026-11-30) |
-| Q4 | Who prevents double counting at boundaries? | §2 | OPEN (to be reworded: the operator found it awkward) | |
+| Q4 | Several QM regions / polarizable FF: how do regions polarize each other? | §2 | OPEN (reworded 2026-12-01) | |
 | Q5 | Can regions run on different devices, and who schedules the overlap? | §2 | RESOLVED | operator (2026-11-30) |
 | Q6 | Can regions change during a run (adaptive QM/MM)? | §2 | RESOLVED | operator (2026-11-30) |
 | Q7 | Portability layer: CUDA+HIP, HIP only, Kokkos, or SYCL? | §3 | RESOLVED | operator (2026-11-30) |

@@ -186,7 +186,10 @@ Whichever option is chosen:
   (Q5).
 - [Plugin interface](02-plugin-interface.md): the capability query (Q18) reports
   whether a plugin accepts an external potential.
-- [The QM/MM boundary](04-qmmm-boundary.md): link atoms and periodic images (Q21).
+- [Several QM regions and polarizable force fields](04-multiple-qm-regions.md):
+  how the surface charge layer and composite Ewald reach a QM plugin, and what
+  changes with several QM regions or a polarizable force field (Q4); link atoms
+  (Q21).
 - [Numerical precision and determinism](09-precision-and-determinism.md):
   PME and SCF iterations both affect reproducibility (Q8).
 

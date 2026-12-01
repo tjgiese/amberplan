@@ -46,7 +46,7 @@ flowchart LR
 | 1 | [Topology, replicas and sampling methods](01-topology-replicas-sampling.md) | Q22–Q26 | written |
 | 2 | [Plugin interface: lifecycle, fragments, capabilities](02-plugin-interface.md) | Q18, Q26; Q29 decided | written |
 | 3 | [Neighbor lists between the engine and plugins](03-neighbor-lists.md) | Q20 | written |
-| 4 | [The QM/MM boundary: link atoms and double counting](04-qmmm-boundary.md) | Q4, Q21 | written |
+| 4 | [Several QM regions and polarizable force fields](04-multiple-qm-regions.md) | Q4, Q21 | written |
 | 5 | [MPI rank groups and MPI-parallel plugins](05-mpi-rank-groups.md) | Q27, Q28 | written |
 | 6 | [ML codes that need different library versions](06-ml-library-versions.md) | Q19 | written |
 | 7 | [Regions and how they couple](07-regions-and-coupling.md) | Q3, Q5, Q6 | written |

@@ -35,9 +35,9 @@ One way to describe such a system is a **region graph**:
 - A **coupling** is an edge between two regions. It says how the two regions
   "see" each other.
 - A **boundary** is the set of rules for covalent bonds cut between regions
-  (link atoms, moved or removed charges, which MM bond terms are kept). The
-  boundary has its own page ([page 4](04-qmmm-boundary.md)), so this page mentions it only
-  where needed.
+  (link atoms, moved or removed charges, which MM bond terms are kept). How
+  several QM regions and a polarizable force field see each other has its own
+  page ([page 4](04-multiple-qm-regions.md)).
 
 The common coupling schemes are:
 
@@ -160,7 +160,7 @@ void QmMmCoupling::accumulate_forces(const State& s, Forces& f) {
 - More data crosses the interface each step (charges and positions of nearby
   MM atoms), and forces come back on atoms the QM code does not own.
 - The MM side must leave out exactly the interactions the QM side includes;
-  getting this wrong double counts (Q4, [page 4](04-qmmm-boundary.md)).
+  getting this wrong double counts.
 - Most ML potentials cannot take external charges; only some models are built
   for it.
 - With PME, the question of long-range embedding follows (page 8).
@@ -364,8 +364,8 @@ qm->init_fragment(qm_region);        // release 1 calls it once
 
 - [Topology, replicas and sampling methods](01-topology-replicas-sampling.md):
   alchemical regions A and B are weighted regions in the same graph.
-- [The QM/MM boundary](04-qmmm-boundary.md): link atoms and double counting (Q4,
-  Q21).
+- [Several QM regions and polarizable force fields](04-multiple-qm-regions.md):
+  how embedded regions polarize each other (Q4), link atoms (Q21).
 - [MPI rank groups](05-mpi-rank-groups.md): placement on ranks as well as devices
   (Q27).
 - [Long-range electrostatics](08-long-range-electrostatics.md): electrostatic
