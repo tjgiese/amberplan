@@ -27,8 +27,9 @@ show me the list of pages you changed and why before committing.
    ❓ Qn items and the register at the end are the open questions.
 2. `rounds/<latest round>/questions.yaml`: the survey questions as people see
    them (background, question, options).
-3. `rounds/*/DECISIONS.md` and the register's status column: what the group
-   has already decided. A decided question is described as decided, with the
+3. `rounds/*/DECISIONS.md`, the "Decided" entries under questions in
+   ARCHITECTURE.md, and the register's status column: what is already decided
+   (questions Q1–Q3 and Q5–Q17 were decided by the operator on 2026-11-30). A decided question is described as decided, with the
    decision, not as open.
 4. `docs/examples/`: code sketches supplied for discussion (ideas, not
    templates).
@@ -40,8 +41,10 @@ show me the list of pages you changed and why before committing.
 1. **Title** `# N. <issue>` and a line naming the survey questions it feeds
    (`Survey questions: **Q22** (...), ...`).
 2. **The concern in the operator's words**, when the operator wrote about it:
-   quote the Draft text verbatim in a block quote. Never paraphrase it inside
-   the quote.
+   quote the Draft text, or the operator's prompts in `docs/sources/` (indexed
+   in `docs/sources/*-prompts.md`), in a block quote. Correct typos, spelling
+   and capitalization in the quote (operator, 2026-12-01), but never change its
+   meaning or paraphrase it.
 3. **The problem in plain words.** What the code has to do, and why it is a
    decision at all. Assume a reader who knows molecular simulation and some
    C++, but not this project's discussions. Define every term the first time

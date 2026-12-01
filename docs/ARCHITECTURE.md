@@ -90,6 +90,7 @@ designed before the kernel rules are applied.
   four simulations must the first release run? For example: plain
   biomolecular MD at pmemd.cuda speed, QM/MM free-energy work, ML/MM
   simulations. The answer sets priorities for everything below.
+  - **Decided (operator, 2026-11-30):** Amber developers. Pure MM, QM/MM, ML/MM, and pure-ML simulations.
 - ❓ **Q2 Scale target.** Single-GPU throughput (like pmemd.cuda), multi-GPU on
   one node, or multi-node domain decomposition? This changes neighbor lists,
   communication, and how regions spread across devices.
@@ -98,6 +99,7 @@ designed before the kernel rules are applied.
   - **Q2-B** Several GPUs in one node.
   - **Q2-C** Multi-node domain decomposition (MPI across nodes).
   - **Q2-D** Single GPU first, with data structures designed so that B or C can be added later.
+  - **Decided (operator, 2026-11-30):** Q2-C, multi-node domain decomposition (MPI across nodes). CPU implementation initially; data structures designed so that several GPUs or nodes can be added later.
 
 ---
 
@@ -127,6 +129,7 @@ Open questions:
 - ❓ **Q3 Coupling schemes in scope.** Which coupling schemes are required
   (mechanical, electrostatic, polarizable; additive, subtractive)? Which can
   come later?
+  - **Decided (operator, 2026-11-30):** Electrostatic embedding. Additive, but allow the flexibility to implement ONIOM.
 - ❓ **Q4 Double counting.** Who prevents double counting at boundaries: the
   coupling object, or each region's model?
   Options (answer with one key, or "Other" in your own words):
@@ -135,6 +138,7 @@ Open questions:
   - **Q4-C** A separate boundary component, shared by the couplings, owns all boundary corrections.
 - ❓ **Q5 Region ↔ device mapping.** Can two regions run on different devices
   (for example, QM on CPU while MM runs on GPU), and who schedules the overlap?
+  - **Decided (operator, 2026-11-30):** If everything can run on the GPU, then run everything on the GPU. The things on the CPU are the things that can't run on the GPU, or that the input file told to run on the CPU.
 - ❓ **Q6 Can regions change during a run?** For example, adaptive QM/MM
   where atoms enter or leave the QM region. This decides whether region masks
   are fixed at setup or rebuilt during a run.
@@ -142,6 +146,7 @@ Open questions:
   - **Q6-A** Regions are fixed at setup for the whole run.
   - **Q6-B** Regions can change during a run (adaptive QM/MM) from the first release.
   - **Q6-C** Fixed in the first release, with data structures designed so adaptive regions can be added later.
+  - **Decided (operator, 2026-11-30):** Q6-A: regions are fixed at setup for the whole run.
 
 ---
 
@@ -161,6 +166,9 @@ Open questions:
   - **Q7-B** One source in HIP (compiled for both NVIDIA and AMD).
   - **Q7-C** A portability layer: Kokkos.
   - **Q7-D** A portability layer: SYCL.
+
+**Decided (operator, 2026-12-01):** parallelism starts with MPI ("We will use MPI to start with"); the OpenMP-inside-plugins question is settled for now.
+  - **Decided (operator, 2026-11-30):** Q7-A: separate CUDA and HIP code.
 
 **Proposal (Gemini): MPI rank groups for plugins** (supplied by the operator on
 2026-12-01; the code part is kept in
@@ -459,12 +467,14 @@ function's name or signature (for example `accumulate_forces(...)` vs
   - **Q8-A** Determinism is a goal: identical input, build and hardware give bit-identical results.
   - **Q8-B** Determinism is a goal only for a reference build (for example CPU float64 or fixed point); fast builds may differ.
   - **Q8-C** Determinism is a non-goal; results agree within stated tolerances.
+  - **Decided (operator, 2026-11-30):** Q8-B: bit-for-bit reproducibility only for a reference build (for example CPU double precision, or fixed point); fast builds may differ within stated tolerances.
 - ❓ **Q9 Precision per region or per executable?** If per region, the number
   of compiled combinations grows (see Q16).
   Options (answer with one key, or "Other" in your own words):
   - **Q9-A** Precision is chosen per executable (build).
   - **Q9-B** Precision is chosen per region, at run time or at setup.
   - **Q9-C** Per executable for MM; per region only for QM and ML regions.
+  - **Decided (operator, 2026-11-30):** Precision is per executable for MM. The main program doesn't know the precision details of the plugins. The CPU code uses double precision, and the plugin interface uses double precision.
 
 ---
 
@@ -507,6 +517,7 @@ behind it, dispatched once per step.
   disputed. The FSF's position is that plugins sharing data structures with the
   host can form a combined work. Get an answer before relying on this design.
   This note is not legal advice.
+  - **Decided (operator, 2026-11-30):** Don't distribute the GPL code. The main program can't extract internal information from the plugins beyond what the public interface provides, so we don't really know what the plugin data structures look like.
 
 **Proposal (Gemini):**
 
@@ -597,6 +608,7 @@ they are updated within a step) and the step schedule.
   - **Q11-A** QM and ML regions take part in PME (Ewald embedding, as in sander's QM/MM-Ewald).
   - **Q11-B** QM and ML regions see MM charges only within a cutoff.
   - **Q11-C** Both, as an option chosen per run.
+  - **Decided (operator, 2026-11-30):** Q11-C: both, as an option chosen per run. We should also support the composite Ewald method. We should also support an effective COSMO-like surface that projects the long-range potential onto a series of point charges around the QM molecule, because this would support most external QM packages.
 
 ---
 
@@ -614,6 +626,7 @@ they are updated within a step) and the step schedule.
 - **Precision:** usually `float32` (see §6).
 - ❓ **Q12 Which ML model families come first** (MACE, DeePMD/qdpi, ANI/AIMNet,
   others), and through which runtime?
+  - **Decided (operator, 2026-11-30):** Let's start with PyTorch. There might need to be different compilations for different ML backend software infrastructure.
 
 **Proposal (Gemini):**
 
@@ -664,8 +677,10 @@ notice most.
   - **Q13-A** Read existing Amber files (parm7, rst7, NetCDF) and keep the mdin namelist input.
   - **Q13-B** Read existing Amber files; new input format, with a converter from mdin.
   - **Q13-C** New file formats only, with converters from the existing Amber formats.
+  - **Decided (operator, 2026-11-30):** Q13-B: read the existing files; use a new input format, with a converter from mdin. Read existing parm7, rst7, NetCDF, DISANG, and mdin formats, but also support a new JSON format to replace mdin. The input reader detects JSON or mdin formatting and produces an error message if the mdin contains unsupported options.
 - ❓ **Q14 Ecosystem.** What must keep working with ParmEd, AmberTools and
   ffpopt?
+  - **Decided (operator, 2026-11-30):** Keep unchanged initially; eventually replace tleap and parmchk2.
 - **Units:** one internal unit system, converted only at input/output and at
   plugin boundaries. The draft mentions units only for plugins (§8).
 
@@ -686,6 +701,7 @@ notice most.
   - **Q15-A** A full Python API that can drive a simulation step by step (OpenMM-style).
   - **Q15-B** Thin Python bindings for setup and analysis only; the engine runs from an input file.
   - **Q15-C** No Python API in the first release; designed so one can be added.
+  - **Decided (operator, 2026-11-30):** Definitely Q15-B (thin Python bindings for setup and analysis), but Q15-A (a full Python API) should be optional, not required. Embedding Python can be a pain, and if one normally doesn't use that functionality, then one shouldn't be forced to build the code to add it.
 
 ---
 
@@ -711,6 +727,7 @@ notice most.
 - ❓ **Q16 Executable matrix.** How many executables (backend × precision ×
   plugin set)? Each one multiplies the build and test matrix. Per-region
   precision (Q9) would multiply it further.
+  - **Decided (operator, 2026-11-30):** Initially just CPU, but there will likely be different code versions for the various CUDA/HIP precision standards.
 - CI needs GPU runners (NVIDIA, and AMD if HIP is a target) to run the
   reference comparisons in §13.
 
@@ -772,6 +789,7 @@ of the architecture before the next builds on it:
 
 - ❓ **Q17 Roadmap.** Is this phase order right, and what is the first
   milestone's acceptance test?
+  - **Decided (operator, 2026-11-30):** We should focus on a CPU implementation of each of these steps first. Only then should we try to optimize with GPUs, but we should keep the eventual GPU implementation in mind when designing the CPU code.
 
 ---
 
@@ -790,23 +808,23 @@ _No entries yet._
 
 | Id | Question | Section | Status | Answered by |
 |----|----------|---------|--------|-------------|
-| Q1 | Who are the first users, and which simulations must the first release run? | §1 | OPEN | |
-| Q2 | Scale target: single GPU, multi-GPU, or multi-node? | §1 | OPEN | |
-| Q3 | Which coupling schemes are required first? | §2 | OPEN | |
-| Q4 | Who prevents double counting at boundaries? | §2 | OPEN | |
-| Q5 | Can regions run on different devices, and who schedules the overlap? | §2 | OPEN | |
-| Q6 | Can regions change during a run (adaptive QM/MM)? | §2 | OPEN | |
-| Q7 | Portability layer: CUDA+HIP, HIP only, Kokkos, or SYCL? | §3 | OPEN | |
-| Q8 | Determinism: goal or non-goal? | §6 | OPEN | |
-| Q9 | Precision per region or per executable? | §6 | OPEN | |
-| Q10 | Licensing of runtime-loaded GPL plugins (legal advice) | §8 | OPEN | |
-| Q11 | QM/ML regions under PME, cutoff, or both? | §9 | OPEN | |
-| Q12 | Which ML model families and runtime come first? | §10 | OPEN | |
-| Q13 | Existing Amber file formats and mdin input? | §11 | OPEN | |
-| Q14 | What must keep working with ParmEd, AmberTools, ffpopt? | §11 | OPEN | |
-| Q15 | A Python API, and how much does it control? | §12 | OPEN | |
-| Q16 | How many executables (backend × precision × plugins)? | §14 | OPEN | |
-| Q17 | Is the phase order right; what is milestone 1's acceptance test? | §18 | OPEN | |
+| Q1 | Who are the first users, and which simulations must the first release run? | §1 | RESOLVED | operator (2026-11-30) |
+| Q2 | Scale target: single GPU, multi-GPU, or multi-node? | §1 | RESOLVED | operator (2026-11-30) |
+| Q3 | Which coupling schemes are required first? | §2 | RESOLVED | operator (2026-11-30) |
+| Q4 | Who prevents double counting at boundaries? | §2 | OPEN (to be reworded: the operator found it awkward) | |
+| Q5 | Can regions run on different devices, and who schedules the overlap? | §2 | RESOLVED | operator (2026-11-30) |
+| Q6 | Can regions change during a run (adaptive QM/MM)? | §2 | RESOLVED | operator (2026-11-30) |
+| Q7 | Portability layer: CUDA+HIP, HIP only, Kokkos, or SYCL? | §3 | RESOLVED | operator (2026-11-30) |
+| Q8 | Determinism: goal or non-goal? | §6 | RESOLVED | operator (2026-11-30) |
+| Q9 | Precision per region or per executable? | §6 | RESOLVED | operator (2026-11-30) |
+| Q10 | Licensing of runtime-loaded GPL plugins (legal advice) | §8 | RESOLVED | operator (2026-11-30) |
+| Q11 | QM/ML regions under PME, cutoff, or both? | §9 | RESOLVED | operator (2026-11-30) |
+| Q12 | Which ML model families and runtime come first? | §10 | RESOLVED | operator (2026-11-30) |
+| Q13 | Existing Amber file formats and mdin input? | §11 | RESOLVED | operator (2026-11-30) |
+| Q14 | What must keep working with ParmEd, AmberTools, ffpopt? | §11 | RESOLVED | operator (2026-11-30) |
+| Q15 | A Python API, and how much does it control? | §12 | RESOLVED | operator (2026-11-30) |
+| Q16 | How many executables (backend × precision × plugins)? | §14 | RESOLVED | operator (2026-11-30) |
+| Q17 | Is the phase order right; what is milestone 1's acceptance test? | §18 | RESOLVED | operator (2026-11-30) |
 | Q18 | Capability query: struct, key/value query, or both? | §8 | OPEN | |
 | Q19 | Conflicting ML runtime versions: workers, separate builds, or both? | §8 | OPEN | |
 | Q20 | Neighbor lists across the plugin interface: host, plugin, or declared? | §10 | OPEN | |
