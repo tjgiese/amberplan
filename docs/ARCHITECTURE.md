@@ -223,13 +223,73 @@ Open questions:
   - **Q27-A** No: one rank group for the whole simulation; every provider uses all ranks.
   - **Q27-B** Yes: each provider gets its own rank group from the input; the host moves coordinates and forces between groups.
   - **Q27-C** One group in the first release, with data structures designed so per-provider groups can be added.
+**Proposal (Gemini), follow-up on rank groups and communicators** (supplied by
+the operator on 2026-12-01):
+
+> **1. Running Each Force Provider on Its Own Rank Group**
+> Yes. In MPI, you split communicators (MPI_Comm_split or MPI_Comm_split_type / MPI_Group_incl + MPI_Comm_create_group) so each force provider gets its own subcommunicator covering only the ranks assigned to it in your input config:
+>
+> Ranks in the provider's group: Receive a valid subcommunicator (MPI_Comm) for that provider, with its own group_rank (0 .. group_size - 1) and group_size.
+>
+> Ranks outside the provider's group: Are not active participants in that provider's collective calls (and are typically given MPI_COMM_NULL or excluded from calling eval for that provider).
+>
+> Overlapping vs. disjoint groups:
+>
+> If two providers share overlapping ranks, the host executes their eval calls sequentially on those ranks so collective operations (MPI_Allreduce, MPI_Bcast, etc.) and force/virial accumulation buffers stay deterministic.
+>
+> If a provider's ranks are disjoint from active work on other ranks, those other ranks can execute their own tasks (like MM or another disjoint plugin) concurrently, syncing only at well-defined force/energy reduction points.
+>
+> **2. Why void\* or Fortran Handles Fail Across Different MPI Libraries**
+> Your intuition is spot-on:
+>
+> Different C MPI_Comm layouts: Casting &host_comm to void* and dereferencing it as MPI_Comm inside a plugin only works when both sides use the same MPI_Comm binary representation (same MPI implementation/ABI).
+>
+> Fortran handles (MPI_Comm_c2f / MPI_Comm_f2c): Those are MPI library routines tied to a specific MPI implementation and Fortran compiler ABI—not a universal cross-library wire format.
+>
+> Two MPI stacks in one process: Loading a plugin linked against a different MPI library than the host into the same process is dangerous and often fails (conflicting MPI initialization/state, symbol clashes, or invalid communicator handles).
+>
+> **3. Practical Ways to Pass Communicators / Rank Groups Across the Boundary**
+> Depending on your build and deployment model, there are three realistic patterns:
+>
+> Pattern A: Same MPI Stack / ABI — Pass MPI_Comm (or void* to MPI_Comm) When Capabilities Match
+> When a plugin is built against the same MPI implementation/ABI as the host (for instance, plugins built within the same toolchain/environment or using the MPI Forum C ABI where supported):
+>
+> The host creates a subcommunicator for the plugin's rank list and passes its address (const void* mpi_comm_ptr) along with group_rank and group_size.
+>
+> If the plugin does not advertise MPI support (EXT_CAP_MPI unset) and group_size > 1, the host rejects the config (throws an exception / fails startup).
+>
+> Pattern B: Incompatible MPI Libraries — Separate Process / Worker Per MPI Stack
+> If a third-party or GPL plugin requires a different MPI library (or has conflicting MPI/ML dependencies) that cannot safely coexist in-process with the host's MPI stack:
+>
+> Do not pass an MPI_Comm pointer across dlopen into a conflicting MPI runtime.
+>
+> Instead, launch that plugin/backend in its own process or worker group with its own MPI context, and exchange coordinates, rank assignments, energies, forces, and virials via shared memory / IPC (or let the host perform any MPI_COMM_WORLD / host-side reduction on the returned arrays).
+>
+> Pattern C: Host-Mediated Reductions (Simplest Fallback for MPI-Unaware or Mixed Plugins)
+> Even when a plugin runs across multiple ranks, if you want to keep communicator handling simple:
+>
+> Have the host supply the rank membership / local atom slice and collect per-rank outputs into the host's arrays, then let the host perform the MPI reduction (MPI_Allreduce / MPI_Reduce) on its own MPI_Comm rather than forcing every plugin to manage MPI communicators directly.
+
+**Notes (Claude) on the follow-up:**
+
+- It agrees with the note above that a communicator crosses the interface only
+  between builds of the same MPI library, and adds that two MPI libraries in
+  one process are unsafe.
+- Pattern B is the same worker-process idea as Q19 (conflicting ML library
+  versions): one worker mechanism could serve both.
+- Pattern C fits only work that splits by atoms with no communication inside
+  a step (each rank computes its slice, the host sums). A QM SCF or a message-
+  passing ML model communicates inside its own calculation, so it needs
+  pattern A or B.
+- Running overlapping groups one after the other keeps reductions in a fixed
+  order, which matters for Q8 (determinism).
 - ❓ **Q28 MPI across the plugin interface.** How does an MPI-parallel plugin
-  receive its communicator, given that host and plugin must then share one MPI
-  library build?
+  run alongside the host's MPI?
   Options (answer with one key, or "Other" in your own words):
-  - **Q28-A** A pointer to the `MPI_Comm` (`void*`), plus the group's rank and size.
-  - **Q28-B** The Fortran integer handle (`MPI_Comm_c2f`), plus the group's rank and size.
-  - **Q28-C** Plugins never receive a communicator: the host gathers each plugin's work onto one rank.
+  - **Q28-A** Same MPI library only: the host passes a communicator (pointer to `MPI_Comm`), the group's rank and size.
+  - **Q28-B** A plugin with its own MPI library runs as a separate worker process; data moves through shared memory.
+  - **Q28-C** The host does all MPI: plugins compute their rank's share and the host reduces.
+  - **Q28-D** A and B, declared per plugin.
 
 ---
 
@@ -752,4 +812,4 @@ _No entries yet._
 | Q25 | Which sampling methods first, which later? | §4a | OPEN | |
 | Q26 | Energy-only and per-region energies: required or optional? | §4a | OPEN | |
 | Q27 | Rank groups per force provider? | §3 | OPEN | |
-| Q28 | How an MPI plugin receives its communicator | §3 | OPEN | |
+| Q28 | How an MPI-parallel plugin runs alongside the host's MPI | §3 | OPEN | |
