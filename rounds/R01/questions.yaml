@@ -25,7 +25,9 @@ overview: |
   first users need, how regions are described and coupled, how long-range
   electrostatics treats QM and ML regions, how ML models are connected, and
   which existing Amber files and tools must keep working. This round asks about
-  those.
+  those. It also asks how plugins (external QM and ML codes) talk to the engine,
+  and how sampling methods such as Monte Carlo barostats, replica exchange and
+  alchemical free energy shape the way topology and coordinates are stored.
 
   ## How to answer
 
@@ -338,3 +340,193 @@ questions:
       one semiempirical method and electrostatic embedding; (3) one ML region
       with one model family; (4) composites with several regions.
     question: "Is this order right? What should the first milestone's acceptance test be (for example: which systems, matching which energies to how many digits, at what speed)?"
+
+  - id: Q18
+    title: "How the engine learns what a plugin can do"
+    type: choice
+    background: |
+      A plugin (for example an external QM or ML code loaded at run time) may
+      not implement everything the interface offers: some cannot compute the
+      virial (needed for pressure control), some cannot handle a periodic box,
+      some can evaluate many fragments in one call and some cannot. If the
+      engine simply assumes every feature works, a missing one shows up as a
+      wrong result in the middle of a run. If the plugin reports what it
+      supports right after loading, the engine can refuse an impossible setup
+      at the start with a clear message. The question is how that report is
+      shaped: a fixed list is simple to check but must be versioned as it
+      grows; a query by name grows freely but is checked less strictly.
+    question: "How should a plugin report what it supports?"
+    options:
+      - key: Q18-A
+        text: "One versioned structure of capability fields, filled by the plugin once at load."
+      - key: Q18-B
+        text: "A query function the engine calls by name (key and value), for any capability."
+      - key: Q18-C
+        text: "A fixed structure for the core capabilities, plus a query by name for extensions."
+
+  - id: Q19
+    title: "ML codes that need different library versions"
+    type: choice
+    background: |
+      ML potentials depend on large libraries (PyTorch or LibTorch, TensorFlow,
+      CUDA, sometimes Python) and are often built against one exact version.
+      Two ML models in one simulation may need versions that cannot be loaded
+      into the same process. One way out is to run such a model in a separate
+      worker process that exchanges coordinates and forces with the engine
+      through shared memory: this always works, but costs a copy and a
+      synchronization every step and loses direct GPU-to-GPU passing. Another
+      is to build the engine and its plugins against one fixed stack, so a run
+      can use only plugins from that stack.
+    question: "How should models that need conflicting library versions run in one simulation?"
+    options:
+      - key: Q19-A
+        text: "Out-of-process workers (shared memory) behind the same plugin interface."
+      - key: Q19-B
+        text: "One build per library stack; a simulation uses only plugins from that stack."
+      - key: Q19-C
+        text: "Both: in-process by default, a worker process when versions conflict."
+
+  - id: Q20
+    title: "Neighbor lists between the engine and plugins"
+    type: choice
+    background: |
+      Most force calculations only consider atom pairs closer than a cutoff;
+      the list of those pairs is the neighbor list. The engine builds one for
+      its own MM forces. An ML or QM plugin may want to reuse it (saving work,
+      but then the list's exact format must be fixed in the interface: index
+      base, half or full list, how periodic images are marked, units), or may
+      prefer to build its own from the coordinates and the box (simpler
+      interface, some repeated work). Other engines differ here: OpenMM's ML
+      plugins build their own, while LAMMPS and GROMACS can pass theirs.
+    question: "Who should provide a plugin's neighbor list?"
+    options:
+      - key: Q20-A
+        text: "The engine always supplies one documented neighbor-list format."
+      - key: Q20-B
+        text: "Plugins always build their own from the coordinates and the periodic box."
+      - key: Q20-C
+        text: "Each plugin declares which it wants: the engine's list or coordinates and box."
+
+  - id: Q21
+    title: "Link atoms and periodic images at a QM/MM boundary"
+    type: choice
+    background: |
+      When a covalent bond crosses the boundary between a QM (or ML) region and
+      the MM region, the QM side usually gets a "link atom" (often a hydrogen)
+      to cap the cut bond. In a periodic box the QM region also needs to know
+      where the nearest copies of nearby MM atoms are. If the engine places
+      link atoms and supplies periodic images, every plugin sees the same,
+      consistent boundary; if each plugin does it, plugins are more
+      self-contained but may disagree. This ties into Q4 (who removes
+      double-counted terms at boundaries).
+    question: "Who should place link atoms and supply periodic images to a plugin?"
+    options:
+      - key: Q21-A
+        text: "The engine (its coupling or boundary component) places link atoms and supplies images."
+      - key: Q21-B
+        text: "Each plugin handles its own link atoms and periodic images."
+      - key: Q21-C
+        text: "The engine by default; a plugin may declare that it handles them itself."
+
+  - id: Q22
+    title: "Topology and coordinates when a run has several replicas"
+    type: choice
+    background: |
+      The topology (the parm7 contents: atoms, charges, bonds, force-field
+      parameters) normally does not change during a run, while the state
+      (coordinates, velocities, box) changes every step. Methods such as
+      replica exchange and alchemical free energy run several copies of the
+      system ("replicas") side by side, which differ in temperature, in some
+      parameters, or in a coupling value λ. If all replicas share one
+      read-only topology, memory stays small and the common parts are computed
+      once, but the data structures must express how a replica differs. If
+      each replica owns a full copy (as multisander does with MPI), every
+      replica is an ordinary system, at the cost of memory and repeated work.
+    question: "How should topology and state be organized when a run has several replicas?"
+    options:
+      - key: Q22-A
+        text: "One read-only topology shared by all replicas; each replica owns only its state and control values."
+      - key: Q22-B
+        text: "Each replica owns a full copy of topology and state (independent systems)."
+      - key: Q22-C
+        text: "Shared by default; a replica may own a modified copy when it differs too much to describe as overrides."
+
+  - id: Q23
+    title: "How an alchemical change is represented"
+    type: choice
+    background: |
+      An alchemical free-energy calculation slowly changes one molecule or
+      group into another, controlled by λ from 0 to 1. Amber has two ways to
+      do this today. multisander runs two full copies of the system (one per
+      end state) in separate MPI processes and mixes their energies and forces
+      every step: simple and general, but twice the cost. pmemd keeps one
+      system: atoms common to both end states are stored and computed once,
+      and only the changing atoms appear twice (as regions A and B that do not
+      interact with each other), weighted by (1−λ) and λ, with softcore terms:
+      fast, but every force term must understand the A and B regions. The
+      choice shapes the core data structures, and also what plugins must
+      support.
+    question: "How should an alchemical change be represented?"
+    options:
+      - key: Q23-A
+        text: "Shared atoms (pmemd style): one system, common atoms once, weighted regions A and B."
+      - key: Q23-B
+        text: "Independent copies (multisander style): one full system per end state, mixed every step."
+      - key: Q23-C
+        text: "Both, chosen per run."
+
+  - id: Q24
+    title: "Where replicas run"
+    type: choice
+    background: |
+      Replica exchange and λ windows need many replicas. pmemd.cuda runs one
+      replica per GPU and exchanges over MPI, which suits large systems. For
+      small systems one GPU is underused by a single replica, and running many
+      replicas batched together on one GPU is much faster, but it changes the
+      memory layout (arrays indexed by replica and atom) and every kernel must
+      handle the extra index.
+    question: "Where should replicas run?"
+    options:
+      - key: Q24-A
+        text: "One replica per process or GPU; exchanges over MPI."
+      - key: Q24-B
+        text: "Many replicas batched in one process on one GPU."
+      - key: Q24-C
+        text: "Both, chosen per run."
+
+  - id: Q25
+    title: "Sampling methods first and later"
+    type: open
+    background: |
+      Sampling methods decide what the data structures must support. A Monte
+      Carlo barostat needs a cheap way to save and restore coordinates and box
+      and an energy-only calculation. Temperature replica exchange needs
+      several states sharing one topology. Hamiltonian replica exchange
+      (including REST2 and umbrella windows) needs each replica's coordinates
+      evaluated under its neighbour's parameters. Alchemical free energy (TI,
+      FEP, MBAR) needs energies at several λ values, ideally without
+      recomputing the parts that do not depend on λ. Supporting all of these
+      from the start is costly; designing so they can be added later needs to
+      know which ones are coming.
+    question: "Which sampling methods must the first release support, and which can come later? Examples: Monte Carlo barostat, virial-based barostat, temperature replica exchange, Hamiltonian replica exchange, REST2, TI, FEP/MBAR, umbrella sampling, constant pH."
+
+  - id: Q26
+    title: "Energy-only evaluation and energies per region"
+    type: choice
+    background: |
+      Several methods need more than "total energy and forces": a Monte Carlo
+      move needs the energy alone (no forces, so faster); replica exchange and
+      free-energy analysis need the energy split by region or by term, so the
+      energy under another replica's parameters or another λ can be computed
+      without a full extra calculation. If every force provider, including
+      external plugins, must offer these, every method works with every
+      provider, but writing a plugin is harder. If they are optional, the
+      engine must refuse, at setup, a method that needs a missing one.
+    question: "Must every force provider offer energy-only evaluation and energies per region?"
+    options:
+      - key: Q26-A
+        text: "Yes, every provider, internal or plugin."
+      - key: Q26-B
+        text: "Optional; a method that needs them refuses, at setup, a provider without them."
+      - key: Q26-C
+        text: "Required of the engine's own providers, optional for plugins."

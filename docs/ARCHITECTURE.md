@@ -36,6 +36,40 @@ The original guidelines carry this note, which applies to the whole document:
 
 ---
 
+## 0. One design in layers (Claude's synthesis)
+
+**Notes (Claude):** A proposal that ties the draft, the review notes and the
+Gemini proposal into one picture. It is a starting point to argue with, not a
+decision; each layer names the questions that decide it.
+
+1. **Topology (read-only, shared).** Atoms, parameters, exclusions, molecule
+   definitions, read from parm7 (Q13). One copy in memory, however many
+   replicas use it (§4a, Q22).
+2. **Hamiltonian.** The topology plus a set of force providers (internal MM
+   kernels, PME, QM and ML plugins), each acting on a region (§2) with a
+   weight. Weights that depend on λ, and declared parameter overrides, express
+   alchemical and Hamiltonian-replica changes without copying the topology
+   (Q3, Q4, Q23).
+3. **State (one per replica).** Positions, velocities, box, forces and the
+   replica's control values (temperature, λ, pressure), in the SoA layout of
+   §4; cheap to snapshot and restore for Monte Carlo moves (Q22, Q24).
+4. **Force providers behind one interface.** Internal kernels and external
+   plugins answer the same calls (energy and forces, energy only, energies per
+   region) and report what they support (Q18, Q26). Neighbor lists come from
+   the host or are built by the provider (Q20).
+5. **Ensemble layer.** Integrators, thermostats, barostats, Monte Carlo moves,
+   replica exchange and λ schedules. It reads states and energies and never
+   reaches into a provider's internals (Q25).
+6. **Scheduler.** Maps replicas and providers onto devices and processes (one
+   replica per GPU over MPI, or many replicas batched on one GPU) and orders
+   each step's work (§3, Q2, Q5, Q24).
+
+What this buys: multisander-style and pmemd-style free-energy runs become two
+configurations of the same layers (§4a, Q23), and a plugin needs to know nothing
+about replicas or λ beyond the coordinates and weights it is given.
+
+---
+
 ## 1. Project context and goals
 
 **Draft:**
@@ -147,6 +181,100 @@ Open questions:
   `DevicePtr<T>` vs `HostPtr<T>`), so the compiler catches a host pointer passed
   to a device kernel. That turns the draft's rule into something the compiler
   checks.
+
+---
+
+## 4a. Topologies, replicas and sampling methods (new section)
+
+**Draft (operator, 2026-12-01):**
+
+> One of my main concerns is the datastructure used to hold the parm7 and coordinate data. How do algorithms like monte carlo barostats, temperature and Hamiltonian replica exchange, and alchemical free energy simulations effect the way that we would organize the data. Do we want to store multiple topologies (like how multisander uses MPI to instantiate 2 copies of the system with different Hamiltonians)? Or do we want to store a single topology like pmemd so the common atoms in the two topologies are stored once to avoid recomputation? Or do we want to support both strategies? And how then does this effect the way we design the internal data structures?
+
+**Notes (Claude): what each method needs from the data**
+
+- **Monte Carlo barostat.** Propose a box change, scale the molecules'
+  centers, evaluate the energy only, accept or reject. It needs molecule
+  definitions in the topology, a cheap snapshot and restore of positions and
+  box, an energy-only path through every provider, and neighbor lists and PME
+  grids that cope with a changed box. It needs no virial: a plugin without a
+  virial (Q18) can still run at constant pressure with a Monte Carlo barostat,
+  but not with a virial-based one.
+- **Temperature replica exchange.** The replicas share one Hamiltonian and
+  differ in temperature. The topology is stored once, each replica has its own
+  state, and an exchange swaps temperature labels; no coordinates move.
+- **Hamiltonian replica exchange** (including REST2 and umbrella windows). The
+  replicas differ in parameters or weights. An exchange needs cross-energies:
+  each replica's coordinates evaluated under its neighbour's Hamiltonian. This
+  is cheap when the replicas differ in a few weights or terms (evaluate only
+  those), and expensive when each replica is a full independent copy.
+- **Alchemical free energy (TI, FEP, MBAR).** Needs E(λ) and dE/dλ, and for
+  MBAR the energy at every λ of the schedule, often every few steps. Again
+  cheapest when the λ-dependent terms are kept apart from the common terms,
+  which are computed once.
+
+**Two layouts for an alchemical change**
+
+- **Independent copies (multisander style).** Each end state is a full system
+  in its own process (MPI); energies and forces are mixed every step. Simple,
+  works for any two Hamiltonians, and each copy looks like an ordinary system
+  to its plugins; but it costs twice as much, and the copies' coordinates must
+  be kept identical.
+- **Shared atoms (pmemd style).** One system: the common atoms are stored and
+  evaluated once; the perturbed atoms appear in two regions, A and B, which do
+  not interact with each other, weighted by (1−λ) and λ, with softcore terms.
+  Fast, but every provider must understand regions, weights and the A–B
+  exclusions.
+
+**How the layers of §0 cover both.** In the region graph (§2), region A has
+weight (1−λ), region B weight λ, and the common region weight 1. The shared-atom
+layout is then one Hamiltonian with weighted regions; the independent-copy
+layout is two replicas whose energies the ensemble layer mixes. The Gemini
+sketch's per-fragment `weight` and per-fragment energy query
+([example](examples/gemini-abi-sketch.md)) point the same way, with one change:
+λ-weights change during a run, so they must be passed when the plugin evaluates,
+not fixed when a fragment is registered.
+
+**Consequences for the data structures**
+
+- Topology separate from state. The topology does not change during a run,
+  except through declared parameter overrides.
+- Perturbed atoms of region B are extra atoms with stable indices, so every
+  state keeps one SoA layout.
+- Per-replica arrays: one state object per replica, or replica-major batched
+  arrays (`[replica][atom]`) when many small replicas share a GPU (Q24).
+- Energies kept split by provider and region, not only as a total, so
+  cross-energies, dE/dλ and MBAR need no extra force evaluations (Q26).
+- Neighbor lists belong to a state (coordinates differ between replicas); the
+  exclusions they use come from the shared topology.
+
+Open questions:
+
+- ❓ **Q22 Topology and state.** How are topology and state organized when a
+  run has several replicas?
+  Options (answer with one key, or "Other" in your own words):
+  - **Q22-A** One read-only topology shared by all replicas; each replica owns only its state and control values.
+  - **Q22-B** Each replica owns a full copy of topology and state (independent systems).
+  - **Q22-C** Shared by default; a replica may own a modified copy when its Hamiltonian differs too much for overrides.
+- ❓ **Q23 Alchemical layout.** How is an alchemical change represented?
+  Options (answer with one key, or "Other" in your own words):
+  - **Q23-A** Shared atoms (pmemd style): one system, common atoms once, weighted regions A and B.
+  - **Q23-B** Independent copies (multisander style): one full system per end state, mixed every step.
+  - **Q23-C** Both, chosen per run.
+- ❓ **Q24 Replicas and devices.** Where do replicas run?
+  Options (answer with one key, or "Other" in your own words):
+  - **Q24-A** One replica per process or GPU; exchanges over MPI.
+  - **Q24-B** Many replicas batched in one process on one GPU.
+  - **Q24-C** Both, chosen per run.
+- ❓ **Q25 Sampling methods.** Which sampling methods must the first release
+  support, and which can come later (Monte Carlo barostat, virial-based
+  barostat, temperature and Hamiltonian replica exchange, REST2, TI, FEP/MBAR,
+  umbrella sampling, constant pH, others)?
+- ❓ **Q26 Energy-only and per-region energies.** Must every force provider
+  give energy-only evaluation and energies per region?
+  Options (answer with one key, or "Other" in your own words):
+  - **Q26-A** Required of every provider, internal or plugin.
+  - **Q26-B** Optional capabilities; a method that needs them refuses, at setup, a provider without them.
+  - **Q26-C** Required of internal providers, optional for plugins.
 
 ---
 
@@ -293,6 +421,19 @@ behind it, dispatched once per step.
   processes (CUDA IPC). They also change how many executables are needed (Q16).
 - **Licensing:** a self-contained C header makes separate builds possible; it
   does not by itself settle Q10.
+- **Gemini's code sketch** ([examples/gemini-abi-sketch.md](examples/gemini-abi-sketch.md),
+  kept as ideas, not a template). It shows the create / `init_fragment` /
+  `eval` / destroy lifecycle, host-resolved index arrays, key/value options,
+  forces accumulated (`+=`) into the host's SoA arrays, and optional functions
+  found by symbol lookup. Compared with this document it leaves out: device
+  pointers and streams; a capability query (Q18); an error-message query; units
+  stated in the header; precision (it is `double` only; §6, Q9); atom indices as
+  32-bit `int`, which caps system size; weights that change during a run (Q23);
+  energy-only and per-region energies in one call (Q26); several replicas'
+  coordinates in one call (Q24); thread safety; and the virial convention under
+  periodic boundaries. (A small point: `init_fragment` returns `frag.id` after
+  `std::move(frag)`; it works because the id is an `int`, but reads as a
+  use-after-move.)
 - ❓ **Q18 Capability query.** How does the host learn what a plugin supports?
   Options (answer with one key, or "Other" in your own words):
   - **Q18-A** One versioned struct of capability fields, filled by the plugin once at load.
@@ -535,3 +676,8 @@ _No entries yet._
 | Q19 | Conflicting ML runtime versions: workers, separate builds, or both? | §8 | OPEN | |
 | Q20 | Neighbor lists across the plugin interface: host, plugin, or declared? | §10 | OPEN | |
 | Q21 | Who places link atoms and periodic images: host, plugin, or declared? | §10 | OPEN | |
+| Q22 | Topology and state with several replicas: shared, copied, or both? | §4a | OPEN | |
+| Q23 | Alchemical layout: shared atoms, independent copies, or both? | §4a | OPEN | |
+| Q24 | Replicas: one per process/GPU, batched on one GPU, or both? | §4a | OPEN | |
+| Q25 | Which sampling methods first, which later? | §4a | OPEN | |
+| Q26 | Energy-only and per-region energies: required or optional? | §4a | OPEN | |
