@@ -175,10 +175,26 @@ flowchart LR
 - **Other languages.** A C interface can also be implemented in Fortran or
   reached from Python (`ctypes`); a C++ one cannot.
 
-The alternative, a C++ interface that requires every plugin to use the
-engine's exact compiler and settings, is roughly how LAMMPS's own plugins work
-(unverified, from memory). It is simpler, but it would tie every plugin to the
-engine's toolchain, which is what page 6 needs to avoid.
+The alternative is a C++ interface that passes `std::vector` and engine
+classes directly, with every plugin built by the same or a compatible
+compiler. This is roughly how LAMMPS's own plugins work (unverified, from
+memory). On Linux, where GCC and Clang share libstdc++, a compatible compiler
+is mostly enough. What it costs is narrower than "the same compiler":
+
+- **Prebuilt libraries inside a plugin.** A plugin linked to a prebuilt
+  library (libtorch, a vendor QM library) must match that library's
+  standard-library settings and the engine's at the same time; if they
+  differ (GCC's old and new string ABI), no build of the plugin satisfies
+  both.
+- **Build settings.** Debug or checked builds of the standard library
+  (`_GLIBCXX_DEBUG`) change container layouts; a debug plugin in a release
+  engine fails silently.
+- **Engine versions.** If engine classes cross the interface, adding a member
+  to one changes its layout, and every plugin must be rebuilt for each engine
+  version. Versioned C structs can grow without breaking plugins already
+  built.
+- **Other languages and platforms.** Fortran or Python cannot implement a C++
+  interface; macOS defaults to libc++ instead of libstdc++.
 
 ### The rules
 
