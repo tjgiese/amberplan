@@ -1305,6 +1305,132 @@ body:
   attributes:
     value: '---
 
+      ## Q27. MPI rank groups for each force provider
+
+
+      On a cluster, a run uses many MPI processes ("ranks"). The MM part and
+
+      each QM or ML plugin may scale very differently: MM might run best on 8
+
+      ranks while a QM code wants 128. If each force provider can get its own
+
+      group of ranks, each runs at its best size, but every step the engine
+
+      must send coordinates to each group and collect forces back, and
+
+      providers whose groups overlap must run one after the other. If every
+
+      provider uses all ranks, the data movement disappears, but some
+
+      providers run on more or fewer ranks than suits them.
+
+
+      **Can each force provider (the MM part, each plugin) run on its own group of MPI ranks?**
+
+
+      Options:
+
+      - **Q27-A** No: one rank group for the whole simulation; every provider uses all ranks.
+
+      - **Q27-B** Yes: each provider gets its own rank group from the input; the engine moves coordinates and forces between groups.
+
+      - **Q27-C** One group in the first release, with data structures designed so per-provider groups can be added.
+
+
+      *To answer Q27: tick one box in **Q27: your choice**, and add comments if you like. To skip Q27, leave its fields untouched.*'
+- type: checkboxes
+  id: Q27-option
+  attributes:
+    label: 'Q27: your choice'
+    description: 'Tick ONE box: the option closest to your view, "None of these", or the last box if the question is unclear to you or outside your field. Leave every box unticked to skip the question.'
+    options:
+    - label: 'Q27-A: No: one rank group for the whole simulation; every provider uses all ranks.'
+      required: false
+    - label: 'Q27-B: Yes: each provider gets its own rank group from the input; the engine moves coordinates and forces between groups.'
+      required: false
+    - label: 'Q27-C: One group in the first release, with data structures designed so per-provider groups can be added.'
+      required: false
+    - label: None of these (explain in the comments box)
+      required: false
+    - label: I do not understand the context of the question, or it is outside my field of expertise
+      required: false
+- type: textarea
+  id: Q27-comments
+  attributes:
+    label: 'Q27: comments (optional)'
+    description: Optional. Explain how you understand the question, qualify the option you picked, or say why none fits.
+  validations:
+    required: false
+- type: markdown
+  attributes:
+    value: '---
+
+      ## Q28. MPI-parallel plugins and the engine''s MPI
+
+
+      An MPI-parallel plugin (for example a QM code) needs a communicator,
+
+      MPI''s handle for a group of ranks. A communicator can only be handed
+
+      across the plugin interface when engine and plugin are built against the
+
+      same MPI library; loading two different MPI libraries into one process
+
+      is unsafe. A plugin built with another MPI can instead run as a separate
+
+      worker process that exchanges coordinates and forces with the engine
+
+      through shared memory. A third way avoids MPI in plugins entirely: each
+
+      rank''s copy of the plugin computes its share and the engine sums the
+
+      results; this only works for calculations that split cleanly by atoms.
+
+
+      **How should an MPI-parallel plugin run alongside the engine''s MPI?**
+
+
+      Options:
+
+      - **Q28-A** Same MPI library only: the engine passes the plugin a communicator for its rank group.
+
+      - **Q28-B** A plugin with its own MPI library runs as a separate worker process, exchanging data through shared memory.
+
+      - **Q28-C** The engine does all MPI communication: plugins compute their rank''s share and the engine sums them.
+
+      - **Q28-D** A and B, declared per plugin.
+
+
+      *To answer Q28: tick one box in **Q28: your choice**, and add comments if you like. To skip Q28, leave its fields untouched.*'
+- type: checkboxes
+  id: Q28-option
+  attributes:
+    label: 'Q28: your choice'
+    description: 'Tick ONE box: the option closest to your view, "None of these", or the last box if the question is unclear to you or outside your field. Leave every box unticked to skip the question.'
+    options:
+    - label: 'Q28-A: Same MPI library only: the engine passes the plugin a communicator for its rank group.'
+      required: false
+    - label: 'Q28-B: A plugin with its own MPI library runs as a separate worker process, exchanging data through shared memory.'
+      required: false
+    - label: 'Q28-C: The engine does all MPI communication: plugins compute their rank''s share and the engine sums them.'
+      required: false
+    - label: 'Q28-D: A and B, declared per plugin.'
+      required: false
+    - label: None of these (explain in the comments box)
+      required: false
+    - label: I do not understand the context of the question, or it is outside my field of expertise
+      required: false
+- type: textarea
+  id: Q28-comments
+  attributes:
+    label: 'Q28: comments (optional)'
+    description: Optional. Explain how you understand the question, qualify the option you picked, or say why none fits.
+  validations:
+    required: false
+- type: markdown
+  attributes:
+    value: '---
+
       ## Anything else'
 - type: textarea
   id: ideas

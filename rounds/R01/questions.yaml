@@ -530,3 +530,48 @@ questions:
         text: "Optional; a method that needs them refuses, at setup, a provider without them."
       - key: Q26-C
         text: "Required of the engine's own providers, optional for plugins."
+
+  - id: Q27
+    title: "MPI rank groups for each force provider"
+    type: choice
+    background: |
+      On a cluster, a run uses many MPI processes ("ranks"). The MM part and
+      each QM or ML plugin may scale very differently: MM might run best on 8
+      ranks while a QM code wants 128. If each force provider can get its own
+      group of ranks, each runs at its best size, but every step the engine
+      must send coordinates to each group and collect forces back, and
+      providers whose groups overlap must run one after the other. If every
+      provider uses all ranks, the data movement disappears, but some
+      providers run on more or fewer ranks than suits them.
+    question: "Can each force provider (the MM part, each plugin) run on its own group of MPI ranks?"
+    options:
+      - key: Q27-A
+        text: "No: one rank group for the whole simulation; every provider uses all ranks."
+      - key: Q27-B
+        text: "Yes: each provider gets its own rank group from the input; the engine moves coordinates and forces between groups."
+      - key: Q27-C
+        text: "One group in the first release, with data structures designed so per-provider groups can be added."
+
+  - id: Q28
+    title: "MPI-parallel plugins and the engine's MPI"
+    type: choice
+    background: |
+      An MPI-parallel plugin (for example a QM code) needs a communicator,
+      MPI's handle for a group of ranks. A communicator can only be handed
+      across the plugin interface when engine and plugin are built against the
+      same MPI library; loading two different MPI libraries into one process
+      is unsafe. A plugin built with another MPI can instead run as a separate
+      worker process that exchanges coordinates and forces with the engine
+      through shared memory. A third way avoids MPI in plugins entirely: each
+      rank's copy of the plugin computes its share and the engine sums the
+      results; this only works for calculations that split cleanly by atoms.
+    question: "How should an MPI-parallel plugin run alongside the engine's MPI?"
+    options:
+      - key: Q28-A
+        text: "Same MPI library only: the engine passes the plugin a communicator for its rank group."
+      - key: Q28-B
+        text: "A plugin with its own MPI library runs as a separate worker process, exchanging data through shared memory."
+      - key: Q28-C
+        text: "The engine does all MPI communication: plugins compute their rank's share and the engine sums them."
+      - key: Q28-D
+        text: "A and B, declared per plugin."
