@@ -29,7 +29,7 @@ show me the list of pages you changed and why before committing.
    them (background, question, options).
 3. `rounds/*/DECISIONS.md`, the "Decided" entries under questions in
    ARCHITECTURE.md, and the register's status column: what is already decided
-   (questions Q1–Q3 and Q5–Q17 were decided by the operator on 2026-11-30). A decided question is described as decided, with the
+   (questions Q1–Q3 and Q5–Q17 were decided by the operator on 2026-11-30, Q29 on 2026-12-01). A decided question is described as decided, with the
    decision, not as open.
 4. `docs/examples/`: code sketches supplied for discussion (ideas, not
    templates).
@@ -41,8 +41,11 @@ show me the list of pages you changed and why before committing.
 1. **Title** `# N. <issue>` and a line naming the survey questions it feeds
    (`Survey questions: **Q22** (...), ...`).
 2. **The concern in the operator's words**, when the operator wrote about it:
-   quote the Draft text, or the operator's prompts in `docs/sources/` (indexed
-   in `docs/sources/*-prompts.md`), in a block quote. Correct typos, spelling
+   quote the operator's prompts in `docs/sources/` (indexed in
+   `docs/sources/*-prompts.md`), dated "Draft (operator, ...)" blocks, or what
+   the operator said in a session, in a block quote. Undated Draft blocks were
+   written by Gemini as a session summary; never present them as the
+   operator's words (call them "the Gemini session summary"). Correct typos, spelling
    and capitalization in the quote (operator, 2026-12-01), but never change its
    meaning or paraphrase it.
 3. **The problem in plain words.** What the code has to do, and why it is a
@@ -74,7 +77,10 @@ show me the list of pages you changed and why before committing.
   `std::string`, ...) for memory safety. **Raw pointers appear only where data
   crosses a C-style interface**: to a plugin or external library, or to a GPU
   kernel. Show that crossing explicitly (`vec.data()`, a size) when the page is
-  about an interface. (Operator, 2026-12-01: "Structs and classes should
+  about an interface. At a plugin boundary, show the decided pattern (page 2,
+  Q29): C views (pointer plus count, offsets plus indices for nested lists)
+  in the header, and the header-only C++ wrapper turning them back into
+  `std::span`/`std::vector` inside the plugin. (Operator, 2026-12-01: "Structs and classes should
   always store their data in c++ containers for memory safety. One should only
   use raw pointers when passing data through a C-style interface, which is
   usually limited to the interface between the program and external

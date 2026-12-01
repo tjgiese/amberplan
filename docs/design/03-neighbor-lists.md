@@ -4,11 +4,23 @@ Survey questions: **Q20** (neighbor lists across the plugin interface).
 
 ## The concern, in the operator's words
 
-The operator's guidelines do not discuss neighbor lists directly. The rule
-that applies to anything crossing the plugin boundary, a neighbor list
-included, is this one:
+> Different plugins may require a nonbond list, but different packages
+> implement nonbond lists differently. So perhaps it should provide some
+> information about whether it needs a nonbond list and, if so, what format
+> the nonbond list should be stored as.
 
-> * Explicitly document buffer ownership, physical units (e.g., Bohr vs. Ångström, Hartree vs. kcal/mol), precision/types, and whether pointers reside in host or device memory.
+And, on how the list should cross the plugin boundary (2026-12-01):
+
+> The containers allow for better memory management and nested lists, and I
+> think it would adhere more closely to the nonbond list interface that LAMMPS
+> uses.
+
+How data crosses the boundary is decided on [page 2](02-plugin-interface.md#how-data-crosses-the-boundary-decided):
+the engine keeps the list in C++ containers and passes a C view (pointers
+plus counts); a header-only wrapper on the plugin side turns it back into
+spans or vectors. A per-atom list crosses as offsets plus indices (CSR), the
+same information as LAMMPS's `numneigh`/`firstneigh`. This page is about
+*which* list and *who builds it*.
 
 ## The problem in plain words
 

@@ -5,10 +5,27 @@ across the plugin interface).
 
 ## The concern, in the operator's words
 
-The operator's guidelines do not discuss MPI directly. The rule that decides
-how an MPI handle may cross the plugin boundary is this one:
+> The input JSON-like data structure should also apply a mapping between
+> models and MPI processes. For example, the underlying MM calculation
+> performed by the main program may use ranks 1–8, but the QM/MM plugin may
+> use ranks 1–128. If there were multiple QM/MM plugins, they would be run in
+> sequence if their ranks overlapped. Anything can overlap the main program's
+> MM calculation. This also means the plugins should also accept an MPI
+> communicator, if the program is compiled with MPI support. How can I write
+> the plugin interface to support this? Or do I need separate interfaces, such
+> that plugin authors need to write two implementations of the interface? Or
+> perhaps MPI support is one of the features I should be able to query from a
+> plugin, and then raise an exception if it only supports serial but it was
+> assigned multiple ranks.
 
-> * **Pure C (`extern "C"`) ABI Boundary:** Never expose C++ standard library containers (`std::vector`, `std::string`), exceptions, templates, or vtables across shared-library plugin boundaries.
+> Can each force provider run on its own group of MPI ranks? How does an MPI
+> plugin receive its communicator? Passing `MPI_Comm` as a `void*`, or as the
+> Fortran handle, only works if the host and plugin are built against the same
+> MPI library.
+
+An MPI communicator is one more thing that crosses the plugin boundary, so
+the decided boundary rules on [page 2](02-plugin-interface.md#how-data-crosses-the-boundary-decided)
+apply: plain C at the boundary, no C++ types, errors as codes.
 
 ## The problem in plain words
 

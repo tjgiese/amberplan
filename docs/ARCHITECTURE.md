@@ -11,7 +11,11 @@ machine learning regions that can interact with each other."
 ## How to read this document
 
 - **Draft** blocks are the operator's original guidelines, kept word for word
-  and only regrouped by topic.
+  and only regrouped by topic. The undated ones were written by Gemini, at the
+  operator's request, as a summary of a design session (prompt 14 in
+  `docs/sources/gemini-session-1-prompts.md`); the operator's own words are the
+  prompts and the dated "Draft (operator, ...)" blocks. Where an undated Draft
+  rule was later changed, a **Decided** line below it says so.
 - **Proposal (Gemini)** blocks are another AI model's proposals, supplied by the
   operator on 2026-12-01 for discussion; kept word for word and split by topic.
   Like the notes, they are input to discuss, not decisions.
@@ -503,6 +507,43 @@ behind it, dispatched once per step.
   * Load plugins dynamically at runtime (`dlopen`/`dlsym` or `LoadLibrary`/`GetProcAddress`).
   * Explicitly document buffer ownership, physical units (e.g., Bohr vs. Ångström, Hartree vs. kcal/mol), precision/types, and whether pointers reside in host or device memory.
 
+**Decided (operator, 2026-12-01): containers on both sides, plain C only at the boundary (Q29).**
+The operator questioned the first bullet above (Gemini's wording, from the
+session summary):
+
+> "amberplan . Plugin interface: lifecycle, fragments, capabilities says that operator guidelines are: Never expose C++ standard library containers (std::vector, std::string), exceptions, templates, or vtables across shared-library plugin boundaries.  Perhaps that guideline was premature or misinterpretted -- SHOULD the interfaces avoid the standard library containers? Or no? What is the best way to write the interface? The containers allow for better memory management and nested lists, and I think it would adhere more closely to the nonbond list interface that lammps uses."
+
+After the reviewer's answer (Claude's, summarised in the rule below), the
+operator asked for the architecture to be changed accordingly: "My previous
+prompt was meant for you to modify the architecutre and update the
+docs/design files appropriately".
+
+The rule as adopted (the reviewer's proposal; explained with code on
+[design page 2](design/02-plugin-interface.md#how-data-crosses-the-boundary-decided)):
+
+1. Plain C at the binary boundary: functions, C structs, fixed-width
+   integers, floating point, pointer-plus-count pairs. No standard-library
+   types, exceptions, templates or vtables cross it. (The first Draft bullet
+   stands in that narrower sense.)
+2. C++ containers on both sides. The engine passes `.data()`/`.size()` views;
+   a header-only C++ wrapper (`amber_plugin.hpp`), compiled into each plugin,
+   turns them back into `std::span`/`std::vector`.
+3. Nested lists (neighbor lists, fragment atom lists) cross as offsets plus
+   indices (CSR), which carries the same information as a LAMMPS per-atom
+   neighbor list.
+4. Whoever allocates frees: inputs are views valid during the call; outputs go
+   into engine-owned buffers; plugin-sized results come with a `release` call.
+5. Errors as return codes plus a last-error text; the wrapper converts
+   exceptions on the plugin side, the engine converts back on its side.
+6. One interface version, checked at load, carried by the wrapper too.
+
+Reasons (Claude's): a `std::vector`/`std::string` layout depends on the
+compiler and standard library that built it, so an ML plugin built against its
+own pinned stack (§10, Q19) could not safely share one with the engine; memory
+freed by the other side's allocator breaks once runtimes differ; a small C
+header keeps the licence boundary (Q10) and lets Fortran or Python implement a
+plugin.
+
 **Notes (Claude):**
 
 - The plugin interface should carry, from the start:
@@ -836,3 +877,4 @@ _No entries yet._
 | Q26 | Energy-only and per-region energies: required or optional? | §4a | OPEN | |
 | Q27 | Rank groups per force provider? | §3 | OPEN | |
 | Q28 | How an MPI-parallel plugin runs alongside the host's MPI | §3 | OPEN | |
+| Q29 | Containers across the plugin boundary? | §8 | RESOLVED | operator (2026-12-01) |

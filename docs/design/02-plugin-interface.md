@@ -2,20 +2,37 @@
 
 Survey questions: **Q18** (capability query). Related: **Q26** (energy-only
 and per-region energies, on [page 1](01-topology-replicas-sampling.md)).
+Decided: **Q29** (containers across the plugin boundary, 2026-12-01).
 
 ## The concern, in the operator's words
 
-The operator's guidelines for the plugin boundary:
+How the engine and a plugin should exchange data, and why plugins exist at
+all:
 
-> * **Pure C (`extern "C"`) ABI Boundary:** Never expose C++ standard library containers (`std::vector`, `std::string`), exceptions, templates, or vtables across shared-library plugin boundaries.
-> * **Opaque Handles & Explicit Contracts:**
->   * Manage internal C++ plugin state behind opaque handle pointers (`create` / `destroy` functions).
->   * Load plugins dynamically at runtime (`dlopen`/`dlsym` or `LoadLibrary`/`GetProcAddress`).
->   * Explicitly document buffer ownership, physical units (e.g., Bohr vs. Ångström, Hartree vs. kcal/mol), precision/types, and whether pointers reside in host or device memory.
+> Should the functions accept C++ containers, like `std::vector`, or, if the
+> function doesn't create or destroy memory, write the function with C-style
+> arguments (integer array size and raw pointer to the data)? How do
+> "plug-ins" work? For example, we might want to write some GPL QM software
+> that can be distributed separately and "inserted" into the proprietary
+> package.
 
-And on what the boundary is for:
+> Does the plugin need to be compiled using shared data structures, then? I
+> want the plugins to be GPL or any license, but the main program is
+> proprietary.
 
-> * **Licensing & Modularity:** Proprietary core MD engine with support for external plugins (such as GPL-licensed QM modules) loaded dynamically at runtime.
+The Gemini session summary turned this into a rule ("Never expose C++
+standard library containers (`std::vector`, `std::string`), exceptions,
+templates, or vtables across shared-library plugin boundaries"). On
+2026-12-01 the operator questioned that rule:
+
+> Perhaps that guideline was premature or misinterpreted. Should the
+> interfaces avoid the standard library containers? Or no? What is the best
+> way to write the interface? The containers allow for better memory
+> management and nested lists, and I think it would adhere more closely to the
+> nonbond list interface that LAMMPS uses.
+
+The answer is now decided: see [How data crosses the
+boundary](#how-data-crosses-the-boundary-decided) below.
 
 ## The problem in plain words
 
@@ -115,6 +132,155 @@ Compared with the architecture record it leaves out:
 A second sketch adds a capability struct with a bitmask (`EXT_CAP_VIRIAL`,
 `EXT_CAP_NEIGHBOR_LIST`, `EXT_CAP_MPI`, `EXT_CAP_MULTI_FRAG`); its MPI part is
 on [page 5](05-mpi-rank-groups.md).
+
+## How data crosses the boundary (decided)
+
+**Decided (operator, 2026-12-01; [ARCHITECTURE.md §8](../ARCHITECTURE.md#8-plugin-architecture-and-the-licensing-boundary)).**
+Both sides keep their data in C++ containers. Only the thin layer where the
+two compiled pieces meet is plain C. A small header-only C++ wrapper, shipped
+with the interface and compiled into every plugin, turns the C views back into
+containers and spans, so a plugin author writes ordinary C++ and never
+handles the raw pointers.
+
+```mermaid
+flowchart LR
+    subgraph host["Engine (proprietary build)"]
+        HV["std::vector x, y, z, f<br/>neighbor list (offsets + indices)"]
+    end
+    subgraph abi["C interface: amber_plugin.h"]
+        C["pointer + count<br/>offsets + indices<br/>error codes"]
+    end
+    subgraph plug["Plugin (any compiler, any licence)"]
+        W["amber_plugin.hpp<br/>header-only wrapper:<br/>std::span, std::vector"] --> K["plugin's own C++<br/>(torch, Fortran QM ...)"]
+    end
+    HV -->|".data(), .size()"| C --> W
+```
+
+### Why a `std::vector` cannot simply be passed across
+
+- **Its layout belongs to the compiler that built it.** A `std::vector` or
+  `std::string` is laid out by the standard library it was compiled with
+  (GCC's libstdc++ or LLVM's libc++, their versions, debug settings, GCC's
+  old and new string ABI). If the engine and a plugin were built differently,
+  each reads the other's object as garbage, and nothing reports an error.
+  This is the normal case for the ML plugins on [page 6](06-ml-library-versions.md),
+  each built against its own pinned library stack. (Unverified example:
+  older PyTorch wheels were built with GCC's old string ABI,
+  `_GLIBCXX_USE_CXX11_ABI=0`.)
+- **Memory could be freed by the wrong side.** If a plugin resized a vector
+  the engine created, the plugin's allocator would free the engine's memory.
+  That works only while both share one C++ runtime.
+- **The licence boundary needs a small, self-contained header.** A GPL plugin
+  compiles against `amber_plugin.h` and nothing else from the engine.
+- **Other languages.** A C interface can also be implemented in Fortran or
+  reached from Python (`ctypes`); a C++ one cannot.
+
+The alternative, a C++ interface that requires every plugin to use the
+engine's exact compiler and settings, is roughly how LAMMPS's own plugins work
+(unverified, from memory). It is simpler, but it would tie every plugin to the
+engine's toolchain, which is what page 6 needs to avoid.
+
+### The rules
+
+1. **Plain C at the boundary.** Functions, C structs, fixed-width integers,
+   `double`/`float`, and pointer-plus-count pairs. No standard-library types,
+   exceptions, templates or virtual functions cross it.
+2. **Containers on both sides.** The engine owns `std::vector`s and passes
+   `.data()` and `.size()`. The plugin wrapper turns them back into
+   `std::span`s (no copy) or `std::vector`s (a copy it owns).
+3. **Nested lists as offsets plus indices** (compressed sparse row, CSR):
+   `offsets[i]` to `offsets[i+1]` is atom `i`'s part of one flat `index`
+   array. A LAMMPS neighbor list (`numneigh[i]` neighbors starting at
+   `firstneigh[i]`) holds the same information, so plugins written for that
+   layout map onto it directly (LAMMPS details from memory, unverified; see
+   [page 3](03-neighbor-lists.md)). CSR is also the layout a GPU kernel wants.
+4. **Explicit ownership: whoever allocates, frees.** Inputs are read-only
+   views, valid only during the call; a plugin that needs them later copies
+   them (as `init_fragment` copies its atom indices). Outputs go into buffers
+   the engine owns. A result whose size only the plugin knows is returned in
+   a plugin-owned buffer together with a matching `release` call.
+5. **Errors as return codes**, plus a call that returns the last error's text.
+   The wrapper converts exceptions to codes inside the plugin, and the engine
+   converts codes back to exceptions on its side.
+6. **One interface version**, checked at load; the wrapper header carries the
+   same version.
+
+The code below is illustration, simplified to show the idea. It is not
+proposed code.
+
+```c
+/* amber_plugin.h: the only file both sides compile against. Plain C. */
+typedef struct { int64_t n; const double* data; } amb_in_f64;   /* read-only view   */
+typedef struct { int64_t n; double*       data; } amb_out_f64;  /* engine-owned out */
+typedef struct {                       /* nested list: offsets + indices (CSR)   */
+    int64_t        n_rows;             /* atoms that own a list                  */
+    const int64_t* offsets;            /* n_rows + 1 entries                     */
+    const int64_t* index;              /* offsets[n_rows] entries, 0-based       */
+} amb_csr;
+
+int         amb_eval(void* handle, amb_in_f64 x, amb_in_f64 y, amb_in_f64 z,
+                     const amb_csr* neighbors, double* energy,
+                     amb_out_f64 fx, amb_out_f64 fy, amb_out_f64 fz); /* 0 = ok */
+const char* amb_last_error(void* handle);
+```
+
+```cpp
+// Engine side: owns everything in containers, hands out views for one call.
+struct CsrList { std::vector<std::int64_t> offsets, index; };
+
+amb_in_f64  in (const std::vector<double>& a) { return {std::int64_t(a.size()), a.data()}; }
+amb_out_f64 out(std::vector<double>& a)       { return {std::int64_t(a.size()), a.data()}; }
+
+amb_csr nb{ std::int64_t(nl.offsets.size()) - 1, nl.offsets.data(), nl.index.data() };
+if (plugin.eval(h, in(s.x), in(s.y), in(s.z), &nb, &energy,
+                out(s.fx), out(s.fy), out(s.fz)) != 0)
+    throw PluginError(plugin.last_error(h));      // codes become exceptions here
+```
+
+```cpp
+// Plugin side. amber_plugin.hpp is header-only and compiled INTO the plugin,
+// so it always matches the plugin's own compiler.
+namespace amb {
+inline std::span<const double> view(amb_in_f64 v) { return {v.data, std::size_t(v.n)}; }
+inline std::span<const std::int64_t> row(const amb_csr& c, std::int64_t i) {
+    return {c.index + c.offsets[i], std::size_t(c.offsets[i + 1] - c.offsets[i])};
+}
+}
+
+extern "C" int amb_eval(void* h, amb_in_f64 x, amb_in_f64 y, amb_in_f64 z,
+                        const amb_csr* nb, double* energy,
+                        amb_out_f64 fx, amb_out_f64 fy, amb_out_f64 fz) {
+    try {
+        auto& model = *static_cast<MyModel*>(h);          // the plugin's own C++ state
+        for (std::int64_t i = 0; i < nb->n_rows; ++i)
+            for (std::int64_t j : amb::row(*nb, i)) model.add_pair(i, j);
+        *energy += model.run(amb::view(x), amb::view(y), amb::view(z),
+                             fx.data, fy.data, fz.data);  // forces accumulated (+=)
+        return 0;
+    } catch (const std::exception& e) {
+        return model_fail(h, e.what());                   // stored for amb_last_error
+    }
+}
+```
+
+**Benefits**
+
+- Memory safety where the code lives: every object on both sides is owned by
+  a container; the raw pointers exist only for the duration of one call.
+- Nested lists, including LAMMPS-style neighbor lists, cross without copies.
+- A plugin built with any compiler, any pinned library stack or any licence
+  still loads.
+- Plugin authors write ordinary C++ against the wrapper.
+
+**Limitations**
+
+- The wrapper header is extra code to write once and to version with the
+  interface.
+- Every new kind of data needs a C view type (a flat array, a CSR list, a
+  string as pointer plus length).
+- The ownership rules (views valid only during the call, `release` for
+  plugin-owned results) must be documented and tested; the compiler does not
+  check them.
 
 ## The lifecycle, as the engine would drive it
 
@@ -270,6 +436,9 @@ a stricter rule.
 
 ## What else it affects
 
+- [Page 3](03-neighbor-lists.md), **Q20**: the neighbor list crosses the
+  boundary as a C view (pairs or CSR) under the rules above.
+
 - [Page 1](01-topology-replicas-sampling.md), **Q26**: energy-only and
   per-region energies are two of the capabilities this report would carry;
   Q26 decides whether they are required or optional.
@@ -285,6 +454,9 @@ a stricter rule.
   keeps Amber's selection language.
 
 ## The survey question
+
+- **Q29** (decided 2026-12-01) Containers on both sides, plain C views at the
+  boundary, a header-only C++ wrapper in each plugin.
 
 - **Q18** How should a plugin report what it supports: one versioned
   structure filled once at load, a query by name, or a fixed structure for the
