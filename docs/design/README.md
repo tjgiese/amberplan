@@ -16,6 +16,9 @@ not proposed code.
 reviewers' notes, and the register of open questions. These pages are where to
 start if you want to understand an issue before answering the survey.
 
+To rebuild or update these pages when the architecture changes, see
+[HOW_TO_WRITE.md](HOW_TO_WRITE.md): it holds the prompt to send and the rules.
+
 ## The big picture
 
 A simulation step, in the design being discussed, looks like this:
@@ -41,14 +44,14 @@ flowchart LR
 | # | Issue | Survey questions | Status |
 |---|-------|------------------|--------|
 | 1 | [Topology, replicas and sampling methods](01-topology-replicas-sampling.md) | Q22–Q26 | written |
-| 2 | Plugin interface: lifecycle, fragments, capabilities | Q18, Q26 | planned |
-| 3 | Neighbor lists between the engine and plugins | Q20 | planned |
-| 4 | The QM/MM boundary: link atoms and double counting | Q4, Q21 | planned |
-| 5 | MPI rank groups and MPI-parallel plugins | Q27, Q28 | planned |
-| 6 | ML codes that need different library versions | Q19 | planned |
-| 7 | Regions and how they couple | Q3, Q5, Q6 | planned |
-| 8 | Long-range electrostatics with QM and ML regions | Q11 | planned |
-| 9 | Numerical precision and determinism | Q8, Q9 | planned |
-| 10 | GPU portability | Q7 | planned |
-| 11 | Files, input and a Python API | Q13–Q15 | planned |
-| 12 | Scope, scale and the first milestone | Q1, Q2, Q16, Q17 | planned |
+| 2 | [Plugin interface: lifecycle, fragments, capabilities](02-plugin-interface.md) | Q18, Q26 | written |
+| 3 | [Neighbor lists between the engine and plugins](03-neighbor-lists.md) | Q20 | written |
+| 4 | [The QM/MM boundary: link atoms and double counting](04-qmmm-boundary.md) | Q4, Q21 | written |
+| 5 | [MPI rank groups and MPI-parallel plugins](05-mpi-rank-groups.md) | Q27, Q28 | written |
+| 6 | [ML codes that need different library versions](06-ml-library-versions.md) | Q19 | written |
+| 7 | [Regions and how they couple](07-regions-and-coupling.md) | Q3, Q5, Q6 | written |
+| 8 | [Long-range electrostatics with QM and ML regions](08-long-range-electrostatics.md) | Q11 | written |
+| 9 | [Numerical precision and determinism](09-precision-and-determinism.md) | Q8, Q9 | written |
+| 10 | [GPU portability](10-gpu-portability.md) | Q7 | written |
+| 11 | [Files, input and a Python API](11-files-input-python.md) | Q13–Q15 | written |
+| 12 | [Scope, scale and the first milestone](12-scope-and-roadmap.md) | Q1, Q2, Q16, Q17 | written |
