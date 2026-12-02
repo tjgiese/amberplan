@@ -1,17 +1,21 @@
 # 6. ML codes that need different library versions
 
-Survey questions: **Q19** (conflicting ML runtime versions).
+> **Draft (2026-12-02), new page format.** Builds on
+> [page 2](02-plugin-interface.md) (requests, capabilities) and
+> [page 5](05-mpi-rank-groups.md) (the worker process).
 
-## The concern, in the operator's words
+Each option has **Benefits**, **Limitations** and **Performance** lists, and
+the page ends with a **suggested choice** for discussion. Code samples are
+illustrations in modern C++ (C++20).
 
-The operator's guidelines do not discuss library-version conflicts directly.
-The guidelines that frame the question are the plugin model itself:
+## Introduction
 
-> * **Licensing & Modularity:** Proprietary core MD engine with support for external plugins (such as GPL-licensed QM modules) loaded dynamically at runtime.
-
-> * Load plugins dynamically at runtime (`dlopen`/`dlsym` or `LoadLibrary`/`GetProcAddress`).
-
-## The problem in plain words
+Plugins are loaded into the engine's process at run time (`dlopen`). That is
+what makes separately licensed QM and ML codes possible, but it also means a
+plugin brings its libraries into the engine's process. ML plugins bring
+large, version-pinned ones. The ML runtime starts with PyTorch (Q12,
+decided), which narrows the problem without removing it: two models may still
+need two PyTorch or CUDA versions.
 
 An ML potential is a trained model plus the library that runs it: PyTorch or
 its C++ form LibTorch, TensorFlow, JAX, often a specific CUDA version, and
@@ -33,11 +37,9 @@ So a simulation with two ML regions, or an ML region plus a QM code with its
 own dependencies, may need two library stacks that cannot share a process.
 Q19 asks how such a run works.
 
-A proposal from another AI model (Gemini), supplied by the operator, names
-two ways out: "separate out-of-process worker nodes with shared memory / IPC
-behind the same C ABI pattern when step latency allows, or dedicated
-plugin/runtime builds when running a single pinned stack." (IPC is
-inter-process communication.)
+Two ways out have been proposed: run such a plugin as a separate worker
+process, behind the same plugin interface, or ship one engine build per
+pinned library stack.
 
 | | In-process plugin | Worker process |
 |-|-------------------|----------------|
@@ -45,8 +47,6 @@ inter-process communication.)
 | Per-step cost | a function call | write coordinates, signal, wait, read forces |
 | GPU data | pointers on the engine's stream (zero copy) | copied, unless device memory is shared between processes |
 | A crash | takes down the run | can be detected and reported |
-
-## The picture
 
 ```mermaid
 flowchart LR
@@ -71,34 +71,23 @@ exists.
 
 ## The options
 
-The code on this page is illustration, simplified to show one idea each. It
-is not proposed code. Objects own their data in C++ containers; raw pointers
-appear only at the plugin interface and in the shared-memory buffer, which
-is itself a C-style crossing between processes.
-
-### Q19-A: out-of-process workers behind the same plugin interface
+### Option A: out-of-process workers behind the same plugin interface
 
 ```cpp
-// Engine side: a proxy that satisfies the ordinary plugin interface.
-class WorkerProxy {
+// Engine side: a proxy with the same interface as an in-process plugin.
+class WorkerProxy final : public PluginInstanceBase {
 public:
-    WorkerProxy(const std::string& worker_exe, const PluginConfig& cfg);
-    int eval(std::size_t n, const double* x, const double* y, const double* z,
-             const double* box, double* energy,
-             double* fx, double* fy, double* fz) {
-        std::copy(x, x + n, shm_.x());  std::copy(y, y + n, shm_.y());
-        std::copy(z, z + n, shm_.z());  std::copy(box, box + 9, shm_.box());
-        shm_.post_request();            // wake the worker
-        if (!shm_.wait_reply(timeout_)) return EXT_ERR_WORKER_TIMEOUT;
-        *energy += shm_.energy();
-        for (std::size_t i = 0; i < n; ++i) {       // accumulate, as any plugin does
-            fx[i] += shm_.fx()[i]; fy[i] += shm_.fy()[i]; fz[i] += shm_.fz()[i];
-        }
-        return shm_.status();
+    WorkerProxy(const std::string& worker_exe, const FragmentPlans& fragments);
+    void eval(const EvalRequest& req, EvalResult& res) override {
+        shm_.write(req);                          // page 2's request, serialized
+        shm_.post_request();                      // wake the worker
+        if (!shm_.wait_reply(timeout_))
+            throw PluginError("ML worker did not answer within " + to_string(timeout_));
+        shm_.read(res);                           // energy and forces
     }
 private:
-    SharedSegment shm_;       // owns the mapping; unmaps in its destructor
-    Process       worker_;    // owns the child process; stops it in its destructor
+    SharedSegment shm_;        // owns the mapping; unmaps in its destructor
+    Process       worker_;     // owns the child process; stops it in its destructor
     std::chrono::milliseconds timeout_{10000};
 };
 ```
@@ -109,7 +98,7 @@ private:
 - Plugins need no change: the worker loads an ordinary plugin library.
 - A worker crash can be reported cleanly instead of killing the run.
 - The same mechanism can host an MPI-parallel plugin built with another MPI
-  library ([page 5](05-mpi-rank-groups.md), Q28-B).
+  library ([page 5](05-mpi-rank-groups.md), section 2).
 
 **Limitations**
 
@@ -121,7 +110,15 @@ private:
 - Two processes to start, place on the right GPU, and shut down; error
   handling spans both.
 
-### Q19-B: one build per library stack
+**Performance**
+
+- One copy of the request in and the result out per step, plus a wake-up of
+  the worker. For a large ML model whose inference takes milliseconds, that is
+  small. For a cheap model it can be comparable to the model itself.
+- GPU data leaves the device unless CUDA IPC shares device memory between the
+  processes.
+
+### Option B: one build per library stack
 
 The engine and its plugins are built together against one fixed stack. A run
 may load only plugins from that stack; the engine checks at load.
@@ -153,7 +150,11 @@ void check_stack(const LoadedPlugin& p) {
 - Updating the stack for one model forces every plugin in that build to move
   with it.
 
-### Q19-C: both, chosen per plugin
+**Performance**
+
+- Function-call cost and zero-copy GPU pointers on the engine's stream.
+
+### Option C: both, chosen per plugin
 
 Plugins load in-process by default. When a plugin's stack conflicts with the
 engine's or another plugin's, it runs as a worker, either because the input
@@ -163,9 +164,9 @@ asks for it or because the engine detects the mismatch at load.
 for (const PluginSpec& spec : input.plugins()) {
     bool conflict = stack_of(spec.library) != engine_stack;
     if (spec.mode == Mode::Worker || conflict)
-        plugins.push_back(make_worker_proxy(spec));     // as in Q19-A
+        plugins.push_back(make_worker_proxy(spec));     // option A
     else
-        plugins.push_back(load_in_process(spec));       // as in Q19-B
+        plugins.push_back(load_in_process(spec));       // option B
 }
 // The step loop calls plugins[i].eval(...) the same way for both kinds.
 ```
@@ -177,15 +178,31 @@ still run; the choice is per plugin and invisible to the step loop.
 conflict reliably is not trivial (a stack label must be reported and kept
 honest), and a wrong guess shows up as a crash at load or a slow run.
 
+**Performance**
+
+- Agreeing plugins keep in-process speed; only the conflicting one pays the
+  worker's per-step copy.
+
+### Suggested choice: option C, in-process by default, workers when stacks conflict
+
+**Why:**
+- With PyTorch as the first runtime, most runs will have one stack and load
+  everything in-process at full speed.
+- The worker path is needed anyway for plugins built with another MPI library
+  (page 5), so supporting it for library conflicts adds little.
+- The plugin reports its stack as a capability (page 2, the query by name:
+  `runtime.stack`), and the engine decides at setup and prints which mode
+  each plugin runs in. Because the proxy has the same interface,
+  fragments, requests, evaluation slots and capabilities work the same in
+  both modes.
+
 ## What else it affects
 
 - [Page 2](02-plugin-interface.md), **Q18**: the library stack a plugin was
   built against would be one of its reported capabilities.
-- [Page 5](05-mpi-rank-groups.md), **Q28**: a worker process is also the way
+- [Page 5](05-mpi-rank-groups.md), **Q28**: the worker process is also the way
   out for a plugin built with a different MPI library; one mechanism could
   serve both.
-- **Q12** (which ML families and runtime first): if the first models share
-  one runtime, the conflict may not arise in the first release.
 - **Q16** (executables): one build per stack multiplies the build matrix;
   workers add a worker executable per stack instead.
 - **Q9** (precision per region): ML models usually run in `float32`; a worker
@@ -193,10 +210,3 @@ honest), and a wrong guess shows up as a crash at load or a slow run.
   phase boundaries" rule already suggests.
 - ARCHITECTURE §10: zero-copy GPU passing (for example through DLPack) on the
   engine's stream is what an in-process plugin keeps and a worker loses.
-
-## The survey question
-
-- **Q19** How should models that need conflicting library versions run in one
-  simulation: out-of-process workers behind the same plugin interface, one
-  build per library stack, or both (in-process by default, a worker when
-  versions conflict)?
