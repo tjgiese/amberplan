@@ -53,3 +53,5 @@ flowchart LR
 | 7 | [QM and ML regions: coupling, several regions, and long-range electrostatics](07-qm-ml-regions.md) | merged from pages 4, 7 and 8, 2026-12-02 |
 
 Archived pages (no longer maintained) are in [archive/](archive/README.md).
+
+Unstructured thoughts waiting to be worked into the pages: [THOUGHTS.md](THOUGHTS.md).
