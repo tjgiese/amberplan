@@ -1,249 +1,238 @@
 # 3. Neighbor lists between the engine and plugins
 
-Survey questions: **Q20** (neighbor lists across the plugin interface).
+> **Draft (2026-12-02), new page format.** Builds on
+> [page 0](00-data-structures.md) (interleaved coordinates, one state per
+> system) and [page 2](02-plugin-interface.md) (plugins, fragments, requests).
 
-## The concern, in the operator's words
+1. [Who builds a plugin's neighbor list](#1-who-builds-a-plugins-neighbor-list)
+2. [The one documented format](#2-the-one-documented-format)
+3. [Neighbor lists in QM/MM: the embedding list](#3-neighbor-lists-in-qmmm-the-embedding-list)
 
-> Different plugins may require a nonbond list, but different packages
-> implement nonbond lists differently. So perhaps it should provide some
-> information about whether it needs a nonbond list and, if so, what format
-> the nonbond list should be stored as.
+Each option has **Benefits**, **Limitations** and **Performance** lists and
+each decision ends with a **suggested choice** for discussion. Code samples are
+modern C++ (C++20); raw pointers only in the plain-C plugin interface.
 
-And, on how the list should cross the plugin boundary (2026-12-01):
+## Introduction
 
-> The containers allow for better memory management and nested lists, and I
-> think it would adhere more closely to the nonbond list interface that LAMMPS
-> uses.
+Most force calculations only look at particle pairs closer than a cutoff: 9 Å
+for MM Lennard-Jones, 5 or 6 Å for many ML potentials. The list of those pairs
+is the **neighbor list**. Building it is a large part of a step's cost, so it
+is built with a margin (a skin, say 2 Å) and rebuilt only when some atom has
+moved far enough.
 
-How data crosses the boundary is decided on [page 2](02-plugin-interface.md#how-data-crosses-the-boundary-decided):
-the engine keeps the list in C++ containers and passes a C view (pointers
-plus counts); a header-only wrapper on the plugin side turns it back into
-spans or vectors. A per-atom list crosses as offsets plus indices (CSR), the
-same information as LAMMPS's `numneigh`/`firstneigh`. This page is about
-*which* list and *who builds it*.
+Different plugins may need a neighbor list, and different packages implement
+neighbor lists differently. So a plugin should say whether it needs one and,
+if so, in which form. The engine builds a list for its own MM kernels anyway.
+The questions are whether plugins can reuse it, and in which form it crosses
+the interface. Page 2 settled how data crosses: C views of engine-owned
+containers, with nested lists as offsets plus indices (CSR), which holds the
+same information as LAMMPS's per-atom lists.
 
-## The problem in plain words
-
-Most force calculations only look at atom pairs closer than a **cutoff**
-(for example 9 Å for MM Lennard-Jones, 5 or 6 Å for many ML potentials). The
-list of those pairs is the **neighbor list**. Building it is a large part of
-the cost of a step, so engines build it with a margin (a **skin**, say 2 Å
-beyond the cutoff) and rebuild it only every few steps, when some atom has
-moved far enough to matter.
-
-The engine builds a list for its own MM forces. An ML or QM plugin also needs
-to know which atoms are near which. Two ways to get there:
-
-- **Reuse the engine's list.** No repeated work, but the list's exact form
-  becomes part of the interface, and every plugin must read it correctly.
-- **Let the plugin build its own** from the coordinates and the periodic box.
-  The interface stays small; some work is repeated.
-
-A neighbor list is not one agreed thing. To pass one across an interface,
-these details must be fixed and written down:
-
-| Detail | Choices |
-|--------|---------|
-| Index base | 0-based (C, C++) or 1-based (Fortran) |
-| Half or full list | each pair once (i < j), or twice (i→j and j→i) |
-| Layout | pair list (two arrays `i[]`, `j[]`, also called COO or `edge_index`), or per-atom lists (offsets + neighbors, "jagged") |
-| Periodic images | an integer **shift** per pair (which copy of the box `j` sits in), or "ghost" atoms whose coordinates already include the shift |
-| Cutoff and skin | the list's cutoff, and whether pairs beyond the plugin's own cutoff are included |
-| Exclusions | whether bonded pairs (1-2, 1-3, scaled 1-4) are left out or marked |
-| Memory | host or GPU, and which stream it was built on |
-| Freshness | how the plugin learns the list was rebuilt |
-
-ML potentials add their own preferences: many message-passing models expect a
-full pair list with integer shifts, as a tensor on the GPU.
-
-A proposal from another AI model (Gemini), supplied by the operator, suggests
-letting each plugin declare which it wants, and fixing the index base,
-half/full, shift convention, cutoff and units in the interface whenever a list
-crosses it.
-
-## The picture
+A neighbor list is not one agreed thing. Crossing an interface, these details
+must be fixed: index base, half or full list, pair or per-atom layout,
+periodic images (an integer shift per pair, or ghost atoms), cutoff, whether
+bonded exclusions are removed, host or GPU memory, and how a plugin learns the
+list was rebuilt.
 
 ```mermaid
 flowchart LR
-    S[("State<br/>coords, box")]
-    subgraph ENG["Engine"]
-        NL["Neighbor list builder<br/>cutoff + skin"]
-        MM["MM kernels"]
+    S[("State of one system<br/>xyz, box")]
+    subgraph ENG["Engine (per system)"]
+        NL["list builder<br/>cutoff = max needed + skin"]
+        MM["MM kernels<br/>(internal format, e.g. GPU tiles)"]
+        EMB["QM embedding list<br/>(section 3)"]
     end
-    subgraph PA["Plugin that takes<br/>the engine's list"]
-        PAE["eval"]
+    subgraph PA["plugin that asks for a list"]
+        A["eval"]
     end
-    subgraph PB["Plugin that builds<br/>its own list"]
-        PBL["own list builder"]
-        PBE["eval"]
+    subgraph PB["plugin that builds its own"]
+        B["own builder + eval"]
     end
     S --> NL
-    NL -->|"internal format"| MM
-    NL -->|"documented format:<br/>pairs, shifts, cutoff"| PAE
-    S -->|"coords + box only"| PBL --> PBE
+    NL -->|"internal"| MM
+    NL -->|"documented CSR view<br/>(section 2)"| A
+    NL --> EMB
+    S -->|"xyz + box only"| B
 ```
 
-The list belongs to a state, because each replica has its own coordinates
-(see [page 1](01-topology-replicas-sampling.md)); the exclusions it uses come
-from the shared topology.
+A neighbor list belongs to one system's state, because each system has its
+own coordinates (page 0). The exclusions it uses come from the shared
+topology.
 
-## How other engines do it (unverified)
+## 1. Who builds a plugin's neighbor list
 
-The Gemini proposal included summaries, from yet another model, of how four
-engines expose neighbor data. The proposal itself labels them "strictly as
-unverified hypotheses". Nobody in this project has checked them against the
-engines' code. They are listed here so they can be checked, not relied on.
+### Option A: the engine always supplies one documented format
 
-| Engine | Reported behaviour (**unverified**) |
-|--------|-------------------------------------|
-| OpenMM (`openmm-torch`) | Does not expose its private GPU tile lists; the ML force receives positions and box vectors and may build a pair list with periodic shifts itself (for example with NNPOps). |
-| GROMACS (NNPot, TorchScript) | Unpacks its cluster lists into tensors (`atom-positions`, `pairs`, `shifts`, optionally `mm-positions` and `mm-charges`) when `pair-cutoff > 0`. |
-| LAMMPS (`pair_style`, ML-IAP) | Exposes its `NeighList` (`inum`, `ilist`, `numneigh`, `firstneigh`), with special-bond bits masked by `NEIGHMASK`, and ghost atoms that carry periodic shifts in their coordinates. |
-| Amber (`sander`, `pmemd`) | Partial access in sander's QM/MM and `EXTERN` interfaces (converting 1-based Fortran indices to 0-based where needed); pmemd's GPU tile lists are private. |
+**Benefits**
+- Built once per system, however many plugins use it.
+- Every plugin sees the same pairs.
 
-The survey's background for Q20 summarizes this as "OpenMM's ML plugins build
-their own, while LAMMPS and GROMACS can pass theirs"; that summary rests on
-the same unverified notes.
+**Limitations**
+- The format is frozen into the interface.
+- A plugin whose model wants another layout converts every step.
 
-## The options
+**Performance**
+- No duplicated list building, and on a GPU the list stays in device memory.
+- The engine's internal MM list (GPU tiles, clusters) is rarely the
+  documented format, so the engine builds or converts a second list anyway,
+  out to the largest cutoff any plugin asks for.
 
-The code on this page is illustration, simplified to show one idea each. It
-is not proposed code. Engine-side objects own their data in C++ containers;
-raw pointers appear only where the list is handed to a plugin.
+### Option B: every plugin builds its own
 
-### Q20-A: the engine always supplies one documented format
+```cpp
+// Plugin side: its own list in its own containers.
+struct MlFragmentState {
+    std::vector<std::int64_t> edge_i, edge_j;     // the model's layout
+    std::vector<std::int32_t> shift;              // 3 per edge
+    void rebuild_if_needed(std::span<const double> xyz, std::span<const double, 9> box);
+};
+```
+
+**Benefits**
+- The smallest interface: coordinates and box.
+- Each plugin uses the layout and rebuild rule its model expects.
+
+**Limitations**
+- Each plugin must handle triclinic boxes, box changes and periodic images on
+  its own, and plugins may disagree at the cutoff margin.
+
+**Performance**
+- For a small ML or QM region, building its own list is cheap.
+- For an ML potential over the whole system, a second list build can be a
+  large share of the step.
+
+### Option C: each plugin declares what it wants
+
+The capability struct of page 2 says whether the plugin wants the engine's
+list and with which cutoff. The engine supplies the documented format to those
+that ask, and coordinates and box to the others.
+
+```cpp
+if (caps.wants_neighbor_list)
+    nlists.request(system_id, caps.neighbor_cutoff_angstrom);   // build out to this cutoff
+// each step, per fragment:
+EvalRequest req = make_request(system, fragment);
+if (caps.wants_neighbor_list) req.neighbors = nlists.view(system_id, fragment);
+plugin.eval(req, result);
+```
+
+**Benefits**
+- Plugins that benefit from sharing share; simple ones start with
+  coordinates and box and switch later.
+
+**Limitations**
+- The engine maintains the documented format and the "own list" path.
+
+**Performance**
+- Whole-system ML potentials reuse the engine's list, and small regions pay
+  nothing extra.
+
+### Suggested choice: option C, with exactly one documented format
+
+**Why:** whole-system ML potentials are where list building costs most, and
+they gain from sharing. Small QM and ML regions don't, and shouldn't be forced
+to. Allowing only one format (section 2) keeps the engine's side bounded.
+
+## 2. The one documented format
+
+**The decision:** if the engine supplies a list, which layout?
+
+### Option A: a pair list (two index arrays, "COO", PyTorch's `edge_index`)
+
+**Benefits**
+- What message-passing ML models consume directly.
+
+**Limitations**
+- Doesn't match page 2's rule for nested lists (CSR).
+
+**Performance**
+- One entry per pair; on a GPU it's ready for the model with no conversion.
+
+### Option B: per-atom lists as offsets plus indices (CSR), full list, with shifts
 
 ```c
-/* In the shared C header: the one neighbor-list format. */
 typedef struct {
-    int64_t        n_pairs;
-    const int64_t* i;          /* 0-based atom indices, full list (i->j and j->i) */
-    const int64_t* j;
-    const int32_t* shift;      /* 3 per pair: box copy of j, in cell vectors */
-    double         cutoff_A;   /* pairs within this distance, Angstrom */
-    uint64_t       build_id;   /* changes whenever the list is rebuilt */
-    int            on_device;  /* 1 = GPU memory, on the stream passed to eval */
-} ext_nlist_t;
+    int64_t        n_rows;      /* particles that own a list (the fragment's) */
+    const int64_t* offsets;     /* n_rows + 1 */
+    const int64_t* index;       /* neighbor particle indices, 0-based          */
+    const int32_t* shift;       /* 3 per entry: periodic image of the neighbor  */
+    double         cutoff_angstrom;
+    uint64_t       build_id;    /* changes whenever the list is rebuilt         */
+    int32_t        on_device;   /* 1: GPU memory, on the stream given to eval   */
+} amb_neighbors;
 ```
 
 ```cpp
-// Engine side: the list is owned in std::vectors; the plugin sees a view.
-struct PairList {
-    std::vector<std::int64_t> i, j;
-    std::vector<std::int32_t> shift;   // 3 per pair
-    double cutoff_A = 0.0;
-    std::uint64_t build_id = 0;
-};
-ext_nlist_t view{ static_cast<int64_t>(pl.i.size()), pl.i.data(), pl.j.data(),
-                  pl.shift.data(), pl.cutoff_A, pl.build_id, 0 };
-plugin.eval_with_list(handle, &view, state.x.data(), /* ... */ state.fx.data());
+// A plugin that wants COO expands CSR once per rebuild (cheap, in the wrapper):
+for (std::int64_t r = 0; r < nb.n_rows; ++r)
+    for (std::int64_t k = nb.offsets[r]; k < nb.offsets[r + 1]; ++k) {
+        edge_i.push_back(rows[r]);  edge_j.push_back(nb.index[k]);
+    }
 ```
 
 **Benefits**
-
-- The list is built once per state, however many plugins use it.
-- One format to document and test; every plugin sees the same pairs, so
-  results are consistent between plugins.
-- On the GPU the list can stay in device memory: no copies.
+- Page 2's nested-list rule, and the same information as LAMMPS's per-atom
+  lists.
+- A full list (each pair in both rows) suits ML models and per-atom work.
+- `build_id` lets a plugin rebuild its own derived data only when the list
+  changed.
 
 **Limitations**
+- ML plugins expand to COO, which the header-only wrapper does once per
+  rebuild.
 
-- The engine's internal list (tuned for its MM kernels, perhaps GPU tiles) is
-  rarely the format a plugin wants, so the engine may build and convert a
-  second list anyway.
-- The list must be built out to the largest cutoff any plugin needs.
-- A plugin whose model wants another layout (per-atom lists, ghost atoms) must
-  convert it every step.
-- The format is frozen in the interface; changing it later breaks plugins.
+**Performance**
+- CSR is compact and is also the layout GPU kernels prefer for per-atom work.
+- The expansion to COO happens once per rebuild, not every step.
 
-### Q20-B: plugins always build their own
+### Suggested choice: option B, full CSR with shifts, 0-based
+
+**Why:** it follows the nested-list rule already decided, carries everything
+(periodic images, cutoff, rebuild marker), and converts to COO in a few lines
+in the wrapper. Indices are 0-based everywhere inside the engine; the base is
+converted only at file input and output, so plugins never see 1-based
+indices.
+
+## 3. Neighbor lists in QM/MM: the embedding list
+
+A QM plugin rarely wants a neighbor list for its own atoms: a QM region is
+small. But QM/MM needs one thing that is a neighbor-list job: choosing the
+**embedding charges**, the MM particles (virtual sites such as TIP4P M
+included) within the embedding cutoff of the QM region. Page 2's request
+carries exactly those positions and charges.
 
 ```cpp
-// Engine side: pass only coordinates and the box.
-plugin.eval(handle, state.x.size(),
-            state.x.data(), state.y.data(), state.z.data(),
-            state.box.data(),          // 3x3 cell vectors, row-major, Angstrom
-            &energy, state.fx.data(), state.fy.data(), state.fz.data());
-
-// Plugin side: its own list, in its own containers, rebuilt as it sees fit.
-struct MlPluginState {
-    std::vector<std::int64_t> edge_i, edge_j;   // the model's preferred layout
-    std::vector<float>        shifts;
-    double cutoff_A = 5.0;
-    void rebuild_if_needed(std::size_t n, const double* x, const double* y,
-                           const double* z, const double* box);
-};
+// Engine side, each step (or each list rebuild): the particles near the QM fragment.
+std::vector<std::int64_t> embed = nlists.within(system_id, fragment.particles,
+                                                embedding_cutoff);   // from the engine's list
+fill_embedding(request, state.xyz, topology.charges, embed);         // virtual sites included
 ```
 
 **Benefits**
-
-- The smallest interface: coordinates and box, nothing about lists.
-- Each plugin uses exactly the layout, cutoff and rebuild rule its model
-  expects; no conversion.
-- The engine's internal list stays private and can change freely.
+- The engine's existing list answers it, so no QM code needs a list builder.
+- The embedding is decided in one place, the same for every QM plugin.
 
 **Limitations**
+- The embedding cutoff must be covered by the engine's list cutoff, or the
+  engine builds the embedding from a cell grid instead.
 
-- Repeated work: each plugin builds a list the engine may already have.
-  For a small ML region this is cheap; for an ML potential over the whole
-  system it can be a large part of the step.
-- Each plugin must handle periodic boundaries, triclinic boxes and box changes
-  (from a barostat) correctly on its own.
-- Different plugins may disagree at the margins (rounding at the cutoff).
+**Performance**
+- Reuses a list the engine maintains anyway. Choosing the embedding costs
+  little compared with any QM step.
 
-### Q20-C: each plugin declares which it wants
+### Suggested choice: the engine builds the embedding list from its own neighbor list
 
-The plugin's capability report ([page 2](02-plugin-interface.md)) says whether
-it wants the engine's list, and with which cutoff. The engine then supplies
-the documented format of Q20-A to those that ask, and coordinates and box to
-the others.
-
-```cpp
-PluginCaps caps = plugin.capabilities();
-if (caps.needs_neighbor_list) {
-    if (caps.neighbor_format != NlistFormat::FullPairsWithShifts)
-        throw SetupError("plugin 'mace' asks for an unsupported list format");
-    nlists.request(state_id, caps.neighbor_cutoff_A);   // build out to this cutoff
-}
-
-for (int step = 0; step < nsteps; ++step) {
-    if (caps.needs_neighbor_list)
-        plugin.eval_with_list(handle, nlists.view(state_id), /* coords, forces */);
-    else
-        plugin.eval(handle, /* coords, box, forces */);
-}
-```
-
-**Benefits**
-
-- Plugins that gain from sharing can share; plugins that prefer their own
-  keep them.
-- Simple plugins can start with coordinates and box and switch later.
-
-**Limitations**
-
-- The engine still has to implement and maintain the documented format of
-  Q20-A, plus the "own list" path.
-- Two paths to test for each plugin feature that touches neighbors.
-- If more formats are allowed over time, the engine ends up supporting several.
+**Why:** together with the link atoms the engine places (Q21, decided), this
+keeps all geometry handling in the engine. QM plugins receive atoms and point
+charges and nothing else.
 
 ## What else it affects
 
-- [Page 1](01-topology-replicas-sampling.md): neighbor lists belong to a
-  state, so batched replicas (Q24) mean one list per replica.
-- [Page 2](02-plugin-interface.md), **Q18**: "needs a neighbor list", its
-  cutoff and format are capabilities.
-- [Page 4](04-multiple-qm-regions.md), **Q21** (decided: the engine places link
-  atoms and supplies a QM region's periodic images): images and the shifts in
-  a neighbor list are the same information, from the same engine code.
-- **One index base inside the engine** (0-based), converted only at file
-  input and output, means the contract states the base once and removes a
-  class of plugin bugs.
-- **Q12** (which ML families first): the first models' preferred layouts are
-  the practical test of any documented format.
-
-## The survey question
-
-- **Q20** Who should provide a plugin's neighbor list: the engine always, in
-  one documented format; each plugin from the coordinates and box; or each
-  plugin declares which it wants?
+- [Page 0](00-data-structures.md): one neighbor list per system state;
+  `NeighborList` is the example of a class with an invariant.
+- [Page 2](02-plugin-interface.md): "wants a neighbor list" and its cutoff are
+  capabilities; the request carries the list view and the embedding.
+- [Page 4](04-multiple-qm-regions.md): link atoms and periodic images come
+  from the same engine geometry code as the shifts in a neighbor list.
+- [Page 13](13-input-file-format.md): several systems per rank means several
+  lists per rank, one per system.
