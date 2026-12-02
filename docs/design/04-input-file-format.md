@@ -8,7 +8,7 @@
 > parts will be folded into this page or trimmed once this draft is agreed.
 
 This page is about runs that hold more than one system: alchemical free
-energy (several λ windows, two end states) and replica exchange. It asks what
+energy (several λ windows, two or more end states) and replica exchange. It asks what
 a "system" is when some systems use QM/MM, and how the user describes all of
 it in the input, including how the MPI ranks are divided among systems and
 among the parts of each system.
@@ -216,6 +216,104 @@ and the weights must be in the kernels from the start, because adding them
 later would touch every kernel. Once providers report separate, weighted
 energies, option A needs no new support: it is two systems with ordinary
 Hamiltonians. Section 3 shows both for a change of model.
+
+### Several end states in one topology (transformation graphs)
+
+**The decision:** does a topology hold only the two end states of one
+transformation (λ = 0 and λ = 1), or every end state of a transformation
+graph?
+
+Relative free-energy studies connect many ligands in a **transformation
+graph**: each ligand is a node, and each simulated transformation is an edge
+(a → b, then b → c, and so on). Today each edge is simulated on its own
+topology with exactly two end states. Nothing then guarantees that the
+ensemble of ligand b at the end of edge a → b is the same as the ensemble of
+ligand b at the start of edge b → c: the two simulations never see each other.
+
+The idea (operator, 2026-12-02): a topology that contains **all** the end
+states of the graph. For the edge being simulated, its two end states carry
+the λ dependence as usual. Every other end state is a dummy ("vanished")
+state that is independent of λ. Its ligand stays in the system, so its
+positions are tracked, but it does not take part in the transformation.
+
+```mermaid
+flowchart LR
+    A(("a")) -->|"edge a → b<br/>(simulated now)"| B(("b"))
+    B --> C(("c"))
+    A --> D(("d"))
+    C --> D
+    subgraph TOP["one topology, all end states"]
+        WA["a: weight 1 − λ"]
+        WB["b: weight λ"]
+        WC["c: vanished, independent of λ"]
+        WD["d: vanished, independent of λ"]
+    end
+```
+
+#### Option A: two end states per topology (today)
+
+**Benefits**
+- The familiar pmemd form; only the atoms of one edge are in the system.
+
+**Limitations**
+- Each edge is an independent simulation, so the end-state ensembles of
+  different edges are not tied to each other.
+- The positions of the other ligands of the graph are not known.
+
+**Performance**
+- The smallest system for each edge.
+
+#### Option B: every end state of the graph in one topology
+
+The topology lists the end states; the run names the edge. Each end state is
+a region with a weight, as in option B of this section above:
+
+```cpp
+struct EndState {
+    std::string name;      // ligand a, b, c, ...
+    AtomRange region;      // its atoms in the topology
+};
+
+struct Edge { std::size_t from, to; };   // indices into top.end_states
+
+for (std::size_t k = 0; k < top.end_states.size(); ++k) {
+    const Weight w = (k == edge.from) ? Weight::one_minus_lambda()
+                   : (k == edge.to)   ? Weight::lambda()
+                   :                    Weight::vanished();   // independent of λ
+    const auto& r = top.end_states[k].region;
+    h.providers.push_back({mm_kernels(), r, TermMask::involving(r), w, /*softcore*/});
+}
+```
+
+**Benefits**
+- The positions of the ligands of the other edges are tracked in every
+  simulation.
+- It offers a pathway to transformation graphs whose end-state ensembles are
+  consistent from edge to edge.
+- It is the same weight machinery as the two-state case: two end states are
+  the special case of a graph with one edge.
+
+**Limitations**
+- The topology must describe several end states and say which of them are
+  vanished; the input names the edge for each run (section 9).
+- What "vanished" keeps needs a definition for the committee: which terms of
+  a vanished end state stay on (its own bonded terms, so it keeps a sensible
+  geometry) and which are off (its interactions with the rest of the system).
+- Softcore and the term masks must handle more than two regions.
+
+**Performance**
+- The vanished end states add atoms but few interactions: with their
+  interactions with the rest turned off, they cost little beyond their own
+  terms.
+- The term masks stay precomputed per term, as in the two-state case.
+
+#### Suggested choice: option B in the topology design, option A as its one-edge case
+
+**Why:** the topology has to carry λ-weighted regions from the first phase
+anyway (page 1). Allowing any number of end states, rather than exactly two,
+costs little when the data structures are first designed, and it keeps open
+the consistent-ensemble transformation graphs. A plain two-state
+transformation is then just a graph with one edge.
 
 ## 3. What QM/MM changes
 

@@ -35,3 +35,7 @@ design pages can paraphrase them faithfully. Typos are left as written.
 > Did I miss anything?
 
 > Nobody knows what the Qn numbers are. We're dropping the issues idea, so these will be standalone discussion pages for the time being. We might reintroduce Qn citations in the future. We might later look at architecture.md and these pages in the future to draft a revised architecture.md file later
+
+## On step 4 and several end states in one topology
+
+> item 4 in the short-term work plan: "periodicity" should be "periodicity and neighbor lists". Also, the discussion of alchemical end states on md page 4 should consider the idea of including multiple end states into the topology design. Currently, it only supports 2 end states (lambda=0 and lambda=1). Those end states correspond to 2 nodes of a transformation graph network. The graph network can contain other edges (alchemical transformations from a->b and then b->c). When the edges are simulated independently, there's no guarantee that the end state ensembles are equivalent. We want the option of creating a topology that contains all the end states, where all of them are "dummy/vanished" states that are independent of lambda except for the 2 states corresponding to the transformation edge. This allows us to track the positions of the ligands from the other edges and offers a pathway for us to design transformation graphs that have consistent end state ensembles. Can we make these two updates to the md files and push it please?

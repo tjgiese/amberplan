@@ -129,7 +129,7 @@ development order (2026-12-02) says in which steps the code gets written:
 > 1. Decide on programming language, data structures, and parallelization
 > 2. Write code to parse CLI options, read parm7, rst7, and input files
 > 3. Implement basic energy and force evaluation for a small system.
-> 4. Add periodicity.
+> 4. Add periodicity and neighbor lists.
 > 5. Temporarily interface with an external FFT library so we can perform PME
 >    (eventually we need to write our own or find one with a non-viral open
 >    license).
@@ -144,7 +144,7 @@ development order (2026-12-02) says in which steps the code gets written:
 ```mermaid
 flowchart LR
     S1["1. Language,<br/>data structures,<br/>parallelization"] --> S2["2. CLI, parm7,<br/>rst7, input"]
-    S2 --> S3["3. Energy + forces,<br/>small system"] --> S4["4. Periodicity"]
+    S2 --> S3["3. Energy + forces,<br/>small system"] --> S4["4. Periodicity,<br/>neighbor lists"]
     S4 --> S5["5. PME<br/>(external FFT)"] --> S6["6. Integrators"]
     S6 --> S7["7. SHAKE,<br/>extra points"] --> S8["8. DFTB2 plugin<br/>(proof of concept)"]
     S8 --> S9["9. Thermostats,<br/>barostats"] --> S10{"10. Refactor<br/>before going on?"}
