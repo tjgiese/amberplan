@@ -1,8 +1,8 @@
 # 0. Data structures: topology, state and replicas
 
-> **Draft (2026-12-02).** This page merges the former page 1 (topology,
-> replicas and sampling methods) into the data-structures page. Page 1 stays
-> in place until this draft is approved.
+> **Approved (operator, 2026-12-02).** This page absorbed the former page 1
+> (topology, replicas and sampling methods); alchemical and replica runs are on
+> [page 13](13-input-file-format.md).
 
 This page covers the data structures the rest of the engine is built on:
 
