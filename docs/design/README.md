@@ -52,7 +52,7 @@ flowchart LR
 | 7 | [Regions, coupling schemes and force composition](07-regions-and-coupling.md) | Q3, Q5, Q6 decided | rewritten (new format), 2026-12-02 |
 | 8 | [Long-range electrostatics with QM and ML regions](08-long-range-electrostatics.md) | Q11 decided | rewritten (new format), 2026-12-02 |
 | 9 | [Numerical precision and determinism](09-precision-and-determinism.md) | Q8, Q9 decided | rewritten (new format), 2026-12-02 |
-| 10 | [GPU portability](10-gpu-portability.md) | Q7 | written |
+| 10 | [GPU portability and the build matrix](10-gpu-portability.md) | Q7, Q16 decided | rewritten (new format), 2026-12-02 |
 | 11 | [Files, input and a Python API](11-files-input-python.md) | Q13–Q15 | written |
 | 12 | [Scope, scale and the first milestone](12-scope-and-roadmap.md) | Q1, Q2, Q16, Q17 | written |
 | 13 | [Multiple systems, QM/MM, and the input file](13-input-file-format.md) | — | draft, 2026-12-02 |
