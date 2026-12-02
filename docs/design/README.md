@@ -43,7 +43,7 @@ flowchart LR
 
 | # | Issue | Survey questions | Status |
 |---|-------|------------------|--------|
-| 0 | [Data structures: coordinates, topology, broadcasting, encapsulation](00-data-structures.md) | — | written (new format, 2026-12-02) |
+| 0 | [Data structures: topology, state and replicas](00-data-structures.md) | — | draft (merges page 1), 2026-12-02 |
 | 1 | [Topology, replicas and sampling methods](01-topology-replicas-sampling.md) | Q22–Q26 | written |
 | 2 | [Plugin interface: lifecycle, fragments, capabilities](02-plugin-interface.md) | Q18, Q26; Q29 decided | written |
 | 3 | [Neighbor lists between the engine and plugins](03-neighbor-lists.md) | Q20 | written |
