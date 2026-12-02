@@ -1,7 +1,0 @@
-# amberplan settings: the ONLY place the GitHub repository is named.
-# Every tool (tools/round.py and the scripts it uses) reads this file.
-repo: tjgiese/amberplan
-
-# Defaults the group may change (record a change in the round's DECISIONS.md).
-quorum: 3          # fewer answers than this: the question stays OPEN
-round_weeks: 2     # announced length of a round

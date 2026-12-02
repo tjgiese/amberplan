@@ -1,23 +1,21 @@
 # Design issues, explained
 
 These pages explain the design questions of the Amber/AmberTools rewrite for
-people, not for an AI. Each page covers one issue:
+people. Every page follows the same pattern:
 
-- **The problem in plain words**, with a picture of how the parts of the code
-  interact.
-- **The options**, each with a short code sketch, what it buys, and what it
-  costs.
-- **What else it affects**, and which survey questions ask about it.
+- **an introduction** to the design issue, with at least one picture;
+- **the options**, each explained with small code samples in modern C++ (C++20:
+  data in standard containers, owning pointers as smart pointers, raw pointers
+  only at C interfaces, no `new`);
+- for each option, **Benefits**, **Limitations** and **Performance** lists;
+- **a suggested choice** after each decision, with the reasons, for the committee
+  to discuss.
 
-The code sketches are illustrations, simplified to show the idea. They are
-not proposed code.
+Decided questions are stated at the top of their page. The code samples are
+illustrations, simplified to show one idea, not proposed code.
 
-`ARCHITECTURE.md` remains the working record: the original guidelines, the
-reviewers' notes, and the register of open questions. These pages are where to
-start if you want to understand an issue before answering the survey.
-
-To rebuild or update these pages when the architecture changes, see
-[HOW_TO_WRITE.md](HOW_TO_WRITE.md): it holds the prompt to send and the rules.
+`ARCHITECTURE.md` remains the working record and holds the question register.
+How the pages are written and updated: [HOW_TO_WRITE.md](HOW_TO_WRITE.md).
 
 ## The big picture
 
@@ -25,8 +23,9 @@ A simulation step, in the design being discussed, looks like this:
 
 ```mermaid
 flowchart LR
-    T[("Topology<br/>(parm7: atoms, charges,<br/>bonds, parameters)<br/>read-only")]
-    S["State per replica<br/>(coordinates, velocities,<br/>box, temperature, λ)"]
+    T[("Topology<br/>(particles, charges,<br/>bonded terms, parameters)<br/>read-only, shared")]
+    H["Hamiltonian<br/>(which provider computes what,<br/>weights, rank tasks)"]
+    S["State per system<br/>(coordinates, velocities,<br/>box, temperature, λ)"]
     subgraph P["Force providers"]
         MM["MM kernels<br/>(bonds, LJ, PME)"]
         QM["QM plugin"]
@@ -34,6 +33,7 @@ flowchart LR
     end
     E["Ensemble layer<br/>(integrator, thermostat,<br/>barostat, replica exchange,<br/>λ schedule)"]
     T --> MM & QM & ML
+    H --> MM & QM & ML
     S --> MM & QM & ML
     MM & QM & ML -->|"energies, forces"| E
     E -->|"new coordinates,<br/>exchanges, MC moves"| S
@@ -41,7 +41,7 @@ flowchart LR
 
 ## Pages
 
-| # | Issue | Survey questions | Status |
+| # | Issue | Questions in the register | Status |
 |---|-------|------------------|--------|
 | 0 | [Data structures: topology, state and replicas](00-data-structures.md) | Q22 | approved (new format), 2026-12-02 |
 | 2 | [Plugins: the interface, fragments, and MPI](02-plugin-interface.md) | Q18; Q29 decided | rewritten (new format), 2026-12-02 |

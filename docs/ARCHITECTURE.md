@@ -27,11 +27,9 @@ machine learning regions that can interact with each other."
   [COORDINATING.md](COORDINATING.md)) and who has answered it.
 - **Options with keys** (for example `Q8-A`) are listed under the questions that are
   real choices. Open-ended questions have no options.
-- Contributors answer the questions through each round's GitHub form (see the
-  [README](../README.md)); their answers are collected in `rounds/<round>/`, not
-  written into this document. Between rounds the coordinator records here the
-  positions on questions still in `CONFLICT`, the group call's decisions, and the
-  outcome of each idea.
+- The survey rounds were dropped (operator, 2026-12-02). Decisions are
+  recorded here, in the question register, and shown on the design pages in
+  `docs/design/`.
 
 The original guidelines carry this note, which applies to the whole document:
 
