@@ -1,270 +1,207 @@
 # 9. Numerical precision and determinism
 
-Survey questions: **Q8** (bit-for-bit reproducibility), **Q9** (precision per
-build or per region).
+> **Draft (2026-12-02), new page format.**
+> **Decided (operator, 2026-11-30):**
+> - **Q8:** bit-for-bit reproducibility only for a reference build (for
+>   example CPU double precision, or fixed point). Fast builds may differ
+>   within stated tolerances.
+> - **Q9:** precision is per executable for MM. The main program doesn't know
+>   the precision details of the plugins. The CPU code uses double precision,
+>   and the plugin interface uses double precision.
 
-## The concern, in the operator's words
+1. [How precision policies enter the code](#1-how-precision-policies-enter-the-code)
+2. [Where types convert](#2-where-types-convert)
+3. [What makes the reference build reproducible](#3-what-makes-the-reference-build-reproducible)
 
-The original guidelines on precision (architecture record, §6):
+Each option has **Benefits**, **Limitations** and **Performance** lists and
+each decision ends with a **suggested choice** for discussion. Code samples
+are illustrations in modern C++ (C++20).
 
-> * **Separate Types by Numerical Role:** Distinguish between:
->   * **Storage type** (`CoordT`, `ForceT`): e.g., `double`, `float`, or scaled fixed-point integers (`int64_t`).
->   * **Working/math type** (`MathT`): intermediate calculations inside kernels.
->   * **Accumulator type** (`AccT`): wide types (such as `double` or `int64_t`) for summing forces, energies, and virials to avoid overflow and precision loss.
-> * **Compile-Time Precision Policies:** Drive build-specific precision combinations (e.g., CPU `fp64` vs. GPU fixed-point with `double` accumulate) via precision-policy structs/traits selected per executable.
-> * **Do Not Over-Template the Codebase:**
->   * Template **only** low-level numerical kernels and reusable array-conversion helpers.
->   * Keep I/O, parsers, step orchestration, and plugin boundaries **non-templated** to protect compile times and readability.
-> * **Convert at Phase Boundaries, Not Per Kernel:** Avoid wrapping every individual kernel in type-conversion boilerplate. Convert `double` state into precision-specific working buffers once at the start of a compute phase, run all kernels in that phase natively, and accumulate results back to `double` at phase exit.
+## Introduction
 
-## The problem in plain words
+The original guidelines separate three types by numerical role:
+- **storage**: how coordinates and forces are kept between phases;
+- **working**: the arithmetic inside a kernel;
+- **accumulator**: wide types, such as `double` or 64-bit fixed point, for
+  sums of forces, energies and virials.
 
-Two related questions:
+Build-specific combinations come from compile-time **precision policies**:
+CPU `fp64`, or GPU single-precision math with fixed-point accumulation, as in
+pmemd.cuda's SPFP. The guidelines also warn against templating the whole code
+base. Only low-level kernels and conversion helpers are templated; I/O,
+parsers, step orchestration and plugin boundaries are not. Conversion happens
+at phase boundaries, not around every kernel.
 
-1. **Determinism.** Floating-point addition is not associative: (a + b) + c
-   can differ from a + (b + c) in the last bits. On a GPU, thousands of
-   threads add their contributions to the same force array in whatever order
-   they finish, and that order changes from run to run. Two identical runs
-   then drift apart after a few thousand steps. The physics is the same (the
-   trajectories are equally valid), but debugging, regression tests and
-   exact restarts become harder.
+Floating-point addition is not associative. When thousands of GPU threads add
+into one force array in varying order, two identical runs drift apart.
+**Fixed-point accumulation** fixes that: each contribution is scaled by a power
+of two, rounded to a 64-bit integer, and added with integer atomics. Integer
+addition is exact and associative, so the order no longer matters.
 
-2. **Precision per region.** The draft chooses precision per executable, as
-   pmemd.cuda does with its precision models (SPFP: single-precision math with
-   fixed-point accumulation; DPFP: double-precision math with fixed-point
-   accumulation). In a composite system the regions want different things:
-   ML potentials usually run in single precision (`float32`), QM SCF needs
-   double precision, and MM may use fixed point.
-
-**Fixed-point accumulation** is the usual answer to the first question.
-Each force contribution is multiplied by a large power of two, rounded to a
-64-bit integer, and added with an integer atomic add. Integer addition is
-exact and associative, so the order of additions no longer matters and the
-result is bit-identical every run. pmemd.cuda does this. Whether and where
-GROMACS uses fixed-point reductions is listed in the architecture record's
-prior-art section but is not verified here.
-
-Terms used below:
-
-| Term | Meaning |
-|------|---------|
-| storage type | how a quantity is kept in memory between phases |
-| working type | the type used for arithmetic inside a kernel |
-| accumulator type | the type sums are collected in |
-| precision policy | a small struct naming these three types for one build or region |
-| reduction | any sum over many contributions (forces, energy, virial) |
-
-## The picture: where types change during one step
+The decisions above settle the policy: per executable for MM, double at the
+CPU and plugin level, and reproducibility for a reference build. This page is
+about how that looks in the code, consistent with pages 0, 2, 7 and 13.
 
 ```mermaid
 flowchart LR
-    S[("State<br/>double")]
-    subgraph mm["MM region"]
-        W1["working buffers<br/>float"]
-        K1["kernels<br/>(float math)"]
-        A1[("accumulators<br/>int64 fixed point")]
+    ST[("State (double)<br/>xyz, force: page 0")]
+    subgraph GPU["GPU MM phase (policy of this executable)"]
+        CV1["convert once:<br/>double → working type"]
+        K["templated kernels<br/>Math = float or double<br/>Acc = int64 fixed point or double"]
+        CV2["convert once:<br/>accumulator → double"]
     end
-    subgraph ml["ML region"]
-        W2["float32<br/>tensors"]
-    end
-    subgraph qm["QM region"]
-        W3["double<br/>SCF"]
-    end
-    F[("Total forces<br/>double")]
-    S -->|"convert once"| W1 --> K1 -->|"atomic +="| A1
-    S -->|"convert once"| W2
-    S --> W3
-    A1 -->|"convert at<br/>phase exit"| F
-    W2 -->|"convert"| F
-    W3 --> F
+    PL["plugins<br/>(double at the interface,<br/>own precision inside)"]
+    ST --> CV1 --> K --> CV2 --> ST
+    ST -->|"double request"| PL -->|"double result"| ST
 ```
 
-Conversions happen at the edges of each phase (the draft's rule), and with
-per-region precision, the edges of each region. The order in which the
-regions' results are added into the total also matters for determinism.
+## 1. How precision policies enter the code
 
-The code sketches below are illustrations, simplified to show one idea; they
-are not proposed code.
-
-## Determinism (Q8)
-
-What fixed-point accumulation looks like in a kernel:
-
-```cpp
-constexpr double kForceScale = 1099511627776.0;   // 2^40 (illustrative)
-
-__device__ void add_force(unsigned long long* f_fixed, int i, float fx) {
-    long long v = __float2ll_rn(fx * kForceScale); // round to integer
-    atomicAdd(&f_fixed[i], static_cast<unsigned long long>(v));  // exact, any order
-}
-
-// Host side: a class owns the device buffer; the kernel gets a raw pointer.
-DeviceBuffer<unsigned long long> d_fx(n_atoms);
-nonbonded_kernel<<<grid, block, 0, stream>>>(d_x.data(), d_fx.data(), n_atoms);
-```
-
-### Q8-A: determinism is a goal for every build
-
-```cpp
-// Every reduction must be order-independent or in a fixed order.
-static_assert(Policy::deterministic, "all policies must be deterministic");
-total_force = sum_in_fixed_order({mm.forces, qm.forces, ml.forces});
-```
+### Option A: template everything on the precision
 
 **Benefits**
-
-- Identical input, build and hardware give identical results: bugs can be
-  reproduced exactly, and regression tests can compare bit for bit.
-- Exact checkpoint and restart become possible (§15 of the architecture
-  record).
-- pmemd.cuda users already expect this.
+- Any type can be used anywhere.
 
 **Limitations**
+- Every class, including I/O and orchestration, becomes a template. Compile
+  times and error messages suffer, and readability is lost, which is exactly
+  what the guidelines warn against.
 
-- Every reduction in every kernel, plugin and library must obey it. External
-  QM and ML codes (cuBLAS, PyTorch) are often not deterministic by default,
-  and making them so can cost speed or be impossible.
-- Fixed point needs a chosen scale: too small loses precision, too large
-  overflows for large forces.
-- MPI reductions must happen in a fixed order, which constrains scheduling
-  (Q27, [page 5](05-mpi-rank-groups.md)).
+**Performance**
+- No advantage over option B: the inner loops are what matter, and they are
+  templated either way.
 
-### Q8-B: determinism for a reference build only
-
-```cpp
-struct ReferencePolicy { using Coord = double; using Math = double;
-                         using Acc = double; static constexpr bool deterministic = true; };
-struct FastPolicy      { using Coord = float;  using Math = float;
-                         using Acc = double; static constexpr bool deterministic = false; };
-
-// Tests run the reference build; production may use the fast one.
-EXPECT_NEAR(fast.energy, reference.energy, tolerance_for<FastPolicy>());
-```
-
-**Benefits**
-
-- A trustworthy oracle exists (the CPU `float64` reference of §13), while
-  fast builds are free to use non-deterministic atomics or libraries.
-- Plugins that cannot be made deterministic still work in fast builds.
-
-**Limitations**
-
-- A bug that appears only in the fast build cannot be reproduced exactly.
-- Two builds to keep in agreement, with tolerances that must be justified.
-
-### Q8-C: determinism is a non-goal
+### Option B: a policy struct templates the kernels only
 
 ```cpp
-// Floating-point atomics; results agree within tolerances only.
-atomicAdd(&fx[i], contribution);   // float or double, order varies
-```
-
-**Benefits**
-
-- Simplest kernels and the most freedom to use fast libraries and
-  asynchronous scheduling.
-- No fixed-point scale to choose or overflow to guard against.
-
-**Limitations**
-
-- Two identical runs diverge after some steps; debugging relies on
-  statistics, not exact comparison.
-- Tests must use tolerances everywhere, and choosing them well is hard.
-- Exact restart is not possible.
-
-## Precision per build or per region (Q9)
-
-### Q9-A: per executable, for all regions
-
-```cpp
-// Chosen at compile time; one policy for the whole program.
-#if defined(AMBER_SPFP)
-using Policy = SpfpPolicy;   // float math, int64 accumulate
-#else
-using Policy = DpfpPolicy;   // double math, int64 accumulate
-#endif
-
-template <class P> void nonbonded(const typename P::Coord* x, typename P::Acc* f, std::size_t n);
-nonbonded<Policy>(state.x.data(), forces.data(), state.x.size());
-```
-
-**Benefits**
-
-- Simple, and matches the draft and pmemd.cuda.
-- No conversions between regions; each kernel is compiled once per build.
-
-**Limitations**
-
-- An ML model wants `float32` and a QM SCF wants `float64` in the same run;
-  a single policy fits one of them badly, or the plugin converts internally
-  anyway.
-
-### Q9-B: per region, chosen at setup
-
-```cpp
-enum class Precision { F32, F64, Fixed64 };
-
-struct Region {
-    std::vector<int> atoms;
-    Precision        precision = Precision::F64;   // from the input
+struct SPFP {                                    // GPU fast build
+    using Math = float;
+    using Acc  = std::int64_t;                   // fixed point
+    static constexpr double scale = 0x1p40;      // 2^40, a fixed-point scale
+};
+struct FP64 {                                    // CPU build, reference build
+    using Math = double;
+    using Acc  = double;
+    static constexpr double scale = 1.0;
 };
 
-// Dispatch once per region per step (coarse runtime dispatch, §7):
-switch (r.precision) {
-    case Precision::F32:     run_region<F32Policy>(r, s, f);   break;
-    case Precision::F64:     run_region<F64Policy>(r, s, f);   break;
-    case Precision::Fixed64: run_region<FixedPolicy>(r, s, f); break;
-}
+template <class Policy>
+void nonbonded_kernel(std::span<const typename Policy::Math> xyz,
+                      std::span<typename Policy::Acc> force_acc,
+                      const NeighborList& nl);
+
+// Selected once per executable at compile time; the rest of the code is not templated.
+using ActivePolicy = AMBER_PRECISION_POLICY;     // set by the build
 ```
 
 **Benefits**
-
-- Each region runs in the precision its model needs.
-- The draft's "convert at phase boundaries" rule applies naturally: a region
-  is a phase.
+- Exactly the guideline: templates only where the arithmetic is.
+- One executable per policy, as decided (per executable for MM).
 
 **Limitations**
+- Each policy is a separate build (the executable matrix, page 10 / Q16).
 
-- Every templated kernel is compiled for every policy that a region might
-  use, which grows build time and the test matrix (Q16, page 12).
-- Conversions at every region boundary, every step.
-- Determinism (Q8) must hold across the mix.
+**Performance**
+- Kernels are fully specialized at compile time, with no run-time type
+  dispatch in inner loops.
 
-### Q9-C: per executable for MM, per region for QM and ML
+### Option C: a run-time precision switch
+
+**Benefits**
+- One executable for all precisions.
+
+**Limitations**
+- Every kernel is compiled for every policy and dispatched at run time. The
+  binary grows, and the decision "per executable" is contradicted.
+
+**Performance**
+- A branch per kernel call; negligible, but no gain.
+
+### Suggested choice: option B
+
+**Why:** it is the decided policy and the guideline in one: templates where
+the arithmetic is, plain code everywhere else, one policy per executable.
+
+## 2. Where types convert
+
+**The decision:** where does data change type during a step?
+
+The page-0 state is `double` (Q9: the CPU code is double). A GPU MM phase
+converts once on entry and once on exit. Plugins receive `double` at the
+interface (Q9) and convert internally to whatever they use: an ML model in
+`float32`, a QM code in `double`.
 
 ```cpp
-using MmPolicy = SpfpPolicy;                 // fixed by the build
-// QM and ML regions declare their own precision; they are plugins anyway.
-qm.precision = Precision::F64;
-ml.precision = Precision::F32;
+// GPU phase boundary: one conversion each way, not one per kernel.
+device.upload_converted<ActivePolicy::Math>(state.xyz);      // only when coordinates changed
+run_mm_kernels<ActivePolicy>(device);                        // working + accumulator types
+device.download_forces_as_double(eval.force);                // Acc → double, += into the slot
 ```
 
 **Benefits**
-
-- The many MM kernels are compiled once per build, as today.
-- QM and ML regions, usually plugins with their own internal types, choose
-  what suits them.
+- One conversion per phase. Kernels never see mixed types.
+- The engine doesn't need to know any plugin's internal precision, which the
+  decision requires.
 
 **Limitations**
+- Every phase boundary needs a conversion helper (templated, written once).
 
-- Still a conversion at each QM/ML boundary.
-- An MM region inside a composite (for example a polarizable or ONIOM inner
-  MM region) cannot choose differently from the main MM region.
+**Performance**
+- With GPU-resident state (page 0), coordinates converted on the device stay
+  there. The host copy and its conversion happen only when the host needs
+  them.
+
+### Suggested choice: convert at GPU phase boundaries and at the plugin boundary only
+
+**Why:** this is the guideline "convert at phase boundaries, not per kernel",
+placed where pages 0 and 2 already put the boundaries.
+
+## 3. What makes the reference build reproducible
+
+**Decided:** the reference build must be bit-for-bit reproducible. Several
+design choices on other pages already serve that, and the reference build
+adds a few rules:
+
+| Source of run-to-run differences | Rule in the reference build |
+|----------------------------------|----------------------------|
+| order of floating-point sums inside a kernel | CPU double with a fixed loop order, or fixed-point accumulation on the GPU |
+| order in which providers add their forces | fixed: input order (page 7, section 3) |
+| order of tasks on shared ranks | fixed: input order (page 5) |
+| MPI reductions | fixed reduction order: reduce in rank order, or fixed point |
+| threads in CPU kernels | per-thread partial sums, combined in thread order |
+| plugins | outside the engine's control: a plugin reports whether it is deterministic (capability, page 2); the reference build warns when one isn't |
+
+```cpp
+// MPI sum in a fixed order: gather to the root in rank order, add in rank order.
+std::vector<double> parts = gather_to_root(comm, local_energy);   // MPI_Gather
+double total = std::accumulate(parts.begin(), parts.end(), 0.0);  // same order every run
+MPI_Bcast(&total, 1, MPI_DOUBLE, 0, comm);
+```
+
+**Benefits**
+- Exact regression tests and exact restarts in the reference build.
+
+**Limitations**
+- Some rules (ordered reductions) cost speed, which is why they apply to the
+  reference build only.
+
+**Performance**
+- Fast builds use unordered reductions and floating-point atomics where they
+  are faster, within stated tolerances.
+
+### Suggested choice: the rules above, active in the reference build; fixed-point GPU accumulation in the fast builds as well
+
+**Why:** the ordering rules cost little where pages 5 and 7 already fix the
+order, and only the reference build pays for ordered reductions. Fixed-point
+accumulation is fast on GPUs and gives reproducible GPU sums too, as
+pmemd.cuda shows.
 
 ## What else it affects
 
-- [Regions and how they couple](07-regions-and-coupling.md): the region is
-  where a per-region precision would live; the order of the final force sum
-  across regions (Q5).
-- [GPU portability](10-gpu-portability.md): 64-bit integer atomics and their
-  speed differ between vendors and portability layers (Q7).
-- [Scope and roadmap](12-scope-and-roadmap.md): the executable matrix (Q16)
-  and the first milestone's acceptance test (Q17).
-- [MPI rank groups](05-mpi-rank-groups.md): the order of MPI reductions.
-
-## The survey questions
-
-- **Q8** Should identical runs give bit-identical results: always, only for a
-  reference build, or not at all (agreement within stated tolerances)?
-- **Q9** Should precision be chosen per executable, per region, or per
-  executable for MM and per region for QM and ML?
+- [Page 0](00-data-structures.md): the state is `double`.
+- [Page 2](02-plugin-interface.md): the interface is `double`; "deterministic"
+  is a capability.
+- [Page 5](05-mpi-rank-groups.md) and [page 7](07-regions-and-coupling.md):
+  fixed task order and fixed accumulation order.
+- [Page 10](10-gpu-portability.md): the number of executables (backend ×
+  policy).
