@@ -1,256 +1,122 @@
-# 12. Scope, scale and the first milestone
+# 12. Scope, scale and the roadmap
 
-Survey questions: **Q1** (users and use cases), **Q2** (scale target),
-**Q16** (how many executables), **Q17** (order of development).
+> **Draft (2026-12-02), new page format.**
+> **Decided (operator, 2026-11-30):**
+> - **Q1:** the first users are Amber developers, running pure MM, QM/MM,
+>   ML/MM and pure-ML simulations.
+> - **Q2:** the target is multi-node domain decomposition (MPI across nodes).
+>   The CPU implementation comes first, with data structures designed so that
+>   several GPUs or nodes can be added later.
+> - **Q16:** initially just CPU; later, code versions for the various CUDA/HIP
+>   precision standards.
+> - **Q17:** a CPU implementation of each step first. Only then optimize with
+>   GPUs, keeping the eventual GPU implementation in mind when designing the
+>   CPU code.
 
-## The concern, in the operator's words
+1. [The phase order](#1-the-phase-order)
+2. [The first milestone's acceptance test](#2-the-first-milestones-acceptance-test)
 
-The purpose of the rewrite (operator, 2026-11-29):
+Each decision ends with a **suggested choice** for discussion.
 
-> The purpose of the rewrite is to create a fresh code base that better
-> supports GPU acceleration, QM/MM, machine learning models, and composite
-> systems composed of multiple MM, QM, and machine learning regions that can
-> interact with each other.
+## Introduction
 
-The project context from the original guidelines (architecture record, §1):
+The decisions fix the direction: CPU first, every phase, then GPUs; MPI
+across nodes as the scale target; developers as the first users, with all
+four kinds of simulation in view. The other pages add one constraint on the
+order. Some features must be in the core from the first phase, because adding
+them later would mean rewriting every kernel:
+- **λ-weighted providers and term masks** (pages 7 and 13);
+- **several systems per rank** (page 13);
+- **two evaluation slots** (page 13).
 
-> * **Domain:** Molecular Dynamics (MD) with QM/MM (Quantum Mechanics / Molecular Mechanics) support, including semiempirical methods (e.g., MNDO/d, PM3).
-> * **Execution Targets:** Dual CPU and GPU (CUDA/HIP) support, built across multiple executable configurations combining hardware backends and numerical precision models.
-> * **Licensing & Modularity:** Proprietary core MD engine with support for external plugins (such as GPL-licensed QM modules) loaded dynamically at runtime.
-
-## The problem in plain words
-
-A rewrite cannot serve every Amber use on day one. Four scope decisions set
-the priorities for everything on the other pages:
-
-- **Who first (Q1).** Amber serves long classical simulations of proteins and
-  nucleic acids on one GPU, QM/MM reaction studies, free-energy calculations,
-  and more. The first release needs a short list of simulations that must
-  work.
-- **How big (Q2).** pmemd.cuda runs one simulation as fast as possible on one
-  GPU; its multi-GPU use is mainly many simulations at once (replica
-  exchange). **Domain decomposition** instead splits one simulation's box
-  into pieces, one per GPU or node, each owning the atoms in its piece and
-  exchanging a layer of neighbouring atoms (the **halo**) every step, as
-  GROMACS and NAMD do. Designing for this changes the core data structures
-  and is much harder to add later.
-- **How many builds (Q16).** The draft builds separate executables per
-  hardware backend and precision model (as pmemd.cuda has SPFP and DPFP).
-  Every combination must be compiled and tested on real GPUs.
-- **In what order (Q17).** The architecture record proposes four phases, each
-  proving one part of the design before the next builds on it.
-
-## The picture: the proposed phases and what each proves
+This page proposes a phase order that respects that constraint.
 
 ```mermaid
 flowchart LR
-    P1["Phase 1: MM only<br/>PME on one GPU,<br/>pmemd energies + speed"]
-    P2["Phase 2: one QM region<br/>semiempirical,<br/>electrostatic embedding"]
-    P3["Phase 3: one ML region<br/>one model family,<br/>one runtime"]
-    P4["Phase 4: composites<br/>several regions,<br/>schemes from Q3"]
-    P1 -->|"proves: data layout,<br/>kernels, I/O"| P2
-    P2 -->|"proves: plugin interface,<br/>coupling, boundary"| P3
-    P3 -->|"proves: ML runtime,<br/>zero-copy GPU passing"| P4
-    Q1[("Q1: first users")] -.-> P1
-    Q2[("Q2: scale")] -.-> P1
-    Q16[("Q16: builds")] -.-> P1
+    P1["1. MM core (CPU)<br/>topology/state, PME,<br/>providers + weights,<br/>several systems, MPI"]
+    P2["2. Multi-system runs<br/>alchemical (pmemd style),<br/>replica exchange, groups"]
+    P3["3. One QM plugin<br/>electrostatic embedding,<br/>cutoff + surface charges,<br/>QM task"]
+    P4["4. One ML plugin<br/>(PyTorch)"]
+    P5["5. Composites<br/>several QM regions, ONIOM,<br/>composite Ewald"]
+    P6["6. GPU backends<br/>CUDA, then HIP"]
+    P1 --> P2 --> P3 --> P4 --> P5 --> P6
 ```
 
-The dotted arrows show that the scope answers shape phase 1 itself: the first
-milestone cannot be defined until it is clear who it serves and at what
-scale.
+## 1. The phase order
 
-The code sketches below are illustrations, simplified to show one idea; they
-are not proposed code.
+### Option A: the original order (MM, one QM region, one ML region, composites), GPU first
 
-## Users and use cases (Q1)
+**Benefits**
+- Each phase proves one part of the architecture.
 
-Q1 is open. The main candidates for the first release, and what each pulls
-the design toward:
+**Limitations**
+- Starts on the GPU, against the decision (Q17: CPU first).
+- Puts multi-system runs and weights last, although the kernels need them
+  from the start.
 
-```yaml
-# One possible way to write the answer down: the first release's must-run list.
-must_run:
-  - name: plain biomolecular MD
-    target: pmemd.cuda speed on one GPU, same energies
-    pulls_toward: [fast MM kernels, PME, MC barostat]
-  - name: QM/MM free energy
-    target: semiempirical QM region, TI or umbrella sampling
-    pulls_toward: [QM plugin interface, embedding, replicas, λ]
-  - name: ML/MM
-    target: one ML potential for a ligand or active site
-    pulls_toward: [ML runtime, float32 region, neighbor lists]
-```
+**Performance**
+- An early GPU target would fix performance-critical layouts before the CPU
+  reference exists to test them against.
 
-- **Plain MD first**: the largest existing user base, a clear performance
-  target (pmemd.cuda), but it exercises none of the new features that
-  motivate the rewrite.
-- **QM/MM or ML/MM first**: tests the composite design from the start, but
-  the users are fewer, and plain MD still has to be fast for the MM part.
-- **Free-energy work first**: a large, demanding user group; it forces early
-  decisions on replicas and alchemical layout (page 1).
+### Option B: CPU first, with the multi-system core in phase 1
 
-## Scale target (Q2)
+| Phase | Proves | Pages |
+|-------|--------|-------|
+| 1. MM core (CPU) | topology/state split, interleaved state, per-term structs, PME, providers with weights and term masks, several systems per rank, MPI broadcast and groups | 0, 7, 13 |
+| 2. Multi-system runs | pmemd-style alchemical changes, TI/FEP/MBAR energies, replica exchange with two evaluation slots, the groupfile converter | 13 |
+| 3. One QM plugin | the plugin interface, fragments, the QM task, embedding (cutoff, surface charges), slots and commit | 2, 3, 5, 8 |
+| 4. One ML plugin | PyTorch, batching, workers if stacks conflict | 2, 6 |
+| 5. Composites | several QM regions (fixed-charge iteration), ONIOM, composite Ewald, MM → QM/MM transformations | 4, 7, 8, 13 |
+| 6. GPU backends | the backend interface, SPFP/DPFP, the CPU as reference | 9, 10 |
 
-### Q2-A: single GPU, maximum throughput
+**Benefits**
+- Follows the decisions: CPU first, GPU later.
+- Weights, term masks and several systems per rank are in the kernels from
+  the first phase, so nothing is retrofitted.
+- Every later phase adds providers or backends to a core that already has the
+  right shape.
 
-```cpp
-struct State {                        // every atom on one device
-    std::vector<double> x, y, z, vx, vy, vz;
-    Box box;
-};
-NeighborList nl = build_neighbor_list(state);   // global, one GPU
-```
+**Limitations**
+- Phase 1 is larger than "plain MD", because the core carries the multi-system
+  machinery from the start.
 
-**Benefits**: simplest data structures; matches pmemd.cuda's strength; all
-data in one memory, so regions and plugins see everything.
+**Performance**
+- The CPU reference exists before any GPU work, so every GPU kernel is tested
+  against it (page 9, reference build).
+- Designing the CPU kernels with GPU layouts in mind (interleaved state,
+  per-term records, fixed-point-ready accumulation) follows the decision to
+  keep the GPU implementation in view.
 
-**Limitations**: system size limited by one GPU's memory; one simulation
-cannot use more hardware to go faster.
+### Suggested choice: option B
 
-### Q2-B: several GPUs in one node, sharing one simulation
+**Why:** it is the decided CPU-first order. It also puts the features every
+kernel depends on into phase 1, where they cost the least.
 
-```cpp
-struct DeviceShare {
-    int                 device;
-    std::vector<int>    owned_atoms;  // this GPU computes forces for these
-    DeviceBuffer<float> x, y, z;      // local copies, peer-to-peer exchange
-};
-std::vector<DeviceShare> shares(n_gpus);
-exchange_peer_to_peer(shares);        // NVLink / Infinity Fabric each step
-```
+## 2. The first milestone's acceptance test
 
-**Benefits**: faster single simulations on multi-GPU nodes, without
-cross-node networking; fast GPU-to-GPU links make exchanges cheap.
+**Suggested acceptance test for phase 1:**
+1. **Energies and forces** match sander's (double precision, the same
+   parm7/rst7) on a regression set: a small protein in water, a TIP4P/Ew
+   box, and an alchemical topology at several λ values. The match is
+   within stated tolerances per term (bonded, LJ, PME real and reciprocal).
+2. **Energy conservation** in NVE over a fixed number of steps, within a
+   stated drift.
+3. **Reproducibility:** two runs of the reference build give bit-identical
+   trajectories (page 9). The same run on different numbers of MPI ranks
+   agrees within tolerance.
+4. **Several systems per rank:** λ windows run as several systems on one rank
+   give the same energies as one system per rank.
 
-**Limitations**: atom ownership and force reduction across devices; each
-region and plugin must state whether it can be split; gains depend on the
-node's GPU interconnect.
+**Why:**
+- **Item 1** uses sander as the existing CPU reference.
+- **Item 2** catches force errors that per-term comparisons can miss.
+- **Item 3** checks the decided reproducibility.
+- **Item 4** proves the main structural change from sander and pmemd: no more
+  one system per process.
 
-### Q2-C: multi-node domain decomposition
-
-```cpp
-struct Domain {                       // one per MPI rank
-    std::vector<int>    owned;        // atoms in my piece of the box
-    std::vector<int>    halo;         // neighbours' atoms within the cutoff
-    std::vector<double> x, y, z;      // owned + halo, local indexing
-};
-void step(Domain& d) {
-    exchange_halo(d);                 // MPI each step
-    compute_forces(d);
-    return_halo_forces(d);
-    if (atoms_moved_far(d)) redistribute(d);   // atoms change owner
-}
-```
-
-**Benefits**: very large systems and strong scaling across nodes; the design
-is in place from the start.
-
-**Limitations**: every structure uses local indices and changes owner as
-atoms move; PME needs a distributed FFT; a QM or ML region may span several
-domains; single-GPU speed often suffers from the extra bookkeeping.
-
-### Q2-D: single GPU first, designed so B or C can follow
-
-```cpp
-struct State {
-    std::vector<double> x, y, z;
-    std::vector<int>    global_id;    // identity of each local atom
-    int n_owned = 0;                  // == size() on one GPU; < size() later
-};
-```
-
-**Benefits**: the first release stays simple while keeping local and global
-atom identity apart, which is the step that is hardest to retrofit.
-
-**Limitations**: the extra indirection costs a little even when unused, and
-"designed for" is only proven when multi-GPU work begins.
-
-## How many executables (Q16)
-
-Q16 is open. The count is a product: backends (CPU, CUDA, HIP, ...) ×
-precision models (Q9) × plugin sets. Each entry must be built and tested on
-real hardware (CI with GPU runners, §14). The main possibilities:
-
-```cmake
-# One executable per backend × precision (pmemd.cuda style)
-foreach(backend IN ITEMS cpu cuda hip)
-  foreach(prec IN ITEMS dpfp spfp)
-    add_executable(amber_md_${backend}_${prec} ${CORE_SOURCES})
-    target_compile_definitions(amber_md_${backend}_${prec}
-        PRIVATE AMBER_BACKEND_${backend} AMBER_PREC_${prec})
-  endforeach()
-endforeach()
-# Alternative: one executable per backend, precision chosen at run time;
-# plugins are always separate shared libraries loaded at run time.
-```
-
-- **Many executables** (precision fixed at build time): each one is small and
-  fully optimized, but the matrix grows quickly and every cell needs testing.
-- **Few executables** (precision and plugins chosen at run time): fewer
-  builds and simpler packaging, but each binary carries every variant, and
-  compile times grow.
-- **Tested on every change vs nightly**: a few key combinations on every
-  change, the full matrix less often, trades CI cost against how quickly a
-  broken combination is found.
-
-## Order of development (Q17)
-
-Q17 asks whether the phase order in the picture is right, and what the first
-milestone's acceptance test is. One way to state such a test:
-
-```python
-# Phase 1 acceptance test (illustration): compare with pmemd.cuda.
-SYSTEMS = ["dhfr_jac", "factor_ix", "cellulose", "stmv"]   # common benchmarks
-
-def test_phase1(system):
-    ref = run("pmemd.cuda", system, steps=1)
-    new = run("amber_md_cuda_spfp", system, steps=1)
-    for term in ["bond", "angle", "dihedral", "vdw", "elec_pme"]:
-        assert rel_diff(new.energy[term], ref.energy[term]) < 1e-6
-    assert max_force_diff(new, ref) < 1e-4                  # kcal/mol/Å
-    assert nve_drift(new, ns=10) < ref_drift(system) * 1.5
-    assert new.ns_per_day >= 0.9 * ref.ns_per_day
-```
-
-The thresholds and systems above are placeholders; choosing them is the
-question.
-
-- **The proposed order** (MM, QM, ML, composites) builds on a fast,
-  validated MM core, and each phase proves one layer. Its limitation: the
-  features that motivate the rewrite arrive last, and design flaws in the
-  region model may surface late.
-- **Composites early** (for example a minimal MM + QM region in phase 1,
-  slow but correct): tests the region graph and plugin interface first, at
-  the cost of a slower path to pmemd.cuda speed.
-- **ML before QM**: ML/MM interest is growing and ML plugins are often
-  simpler to connect; QM/MM is the established Amber strength and the
-  draft's stated domain.
+Speed is measured against pmemd's CPU version but is not part of the
+acceptance test for the first CPU phase.
 
 ## What else it affects
 
-Every other page depends on these answers. In particular:
-
-- [Topology, replicas and sampling methods](01-topology-replicas-sampling.md):
-  which sampling methods the first users need (Q25).
-- [Regions and how they couple](07-regions-and-coupling.md): which coupling
-  schemes phase 2 and phase 4 need (Q3).
-- [Numerical precision and determinism](09-precision-and-determinism.md):
-  precision per region multiplies the executable count (Q9).
-- [GPU portability](10-gpu-portability.md): each backend is another column
-  of the build matrix (Q7).
-- [Files, input and a Python API](11-files-input-python.md): what the first
-  users' workflows need (Q13–Q15).
-- [MPI rank groups](05-mpi-rank-groups.md): multi-node scale and rank groups (Q27).
-
-## The survey questions
-
-- **Q1** Who are the first users, and which three or four kinds of simulation
-  must the first release run?
-- **Q2** Which scale should the design target: single GPU, several GPUs in one
-  node, multi-node domain decomposition, or single GPU first with data
-  structures designed for more?
-- **Q16** Which executables (backend × precision × options) are needed, and
-  which combinations are worth testing on every change?
-- **Q17** Is the proposed order of development right, and what should the
-  first milestone's acceptance test be?
+- Every page. This page orders their work.
