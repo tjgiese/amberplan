@@ -558,8 +558,11 @@ Communicator split_into_tasks(const GroupPlan& g, const Communicator& group) {
 
 Each step the tasks' results meet on the group communicator. The QM task sends
 its energy and the forces on QM and link atoms to the MM task, which sums
-everything and integrates. Whether tasks may overlap (one rank in two tasks,
-taking turns) is discussed for rank groups in general on page 5.
+everything and integrates. Tasks may also overlap: a rank can belong to several tasks, which it then
+runs one after another in the order the input lists them (the same order on
+every rank, so collectives stay matched). For example, MM on ranks 0–7 and QM
+on ranks 0–127. Then the code above becomes one split per task.
+[Page 5](05-mpi-rank-groups.md) discusses the trade-off.
 
 **Benefits**
 - Each provider runs at the rank count it scales to.
