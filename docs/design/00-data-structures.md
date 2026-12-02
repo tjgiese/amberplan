@@ -9,79 +9,40 @@ This page covers the data structures the rest of the engine is built on:
 1. [Topology versus state: what goes where](#1-topology-versus-state)
 2. [Coordinates, velocities and forces in memory](#2-coordinates-velocities-and-forces)
 3. [How the topology and the parameters are organized](#3-topology-and-parameters)
-4. [Several replicas: how their states are stored](#4-several-replicas)
-5. [Alchemical changes: shared atoms or independent copies](#5-alchemical-changes)
-6. [What the sampling methods require](#6-what-the-sampling-methods-require)
-7. [Broadcasting objects with MPI, including pointer members](#7-broadcasting-with-mpi)
-8. [Private members and accessors, or public data](#8-private-members-and-accessors-or-public-data)
+4. [Broadcasting objects with MPI, including pointer members](#4-broadcasting-with-mpi)
+5. [Private members and accessors, or public data](#5-private-members-and-accessors-or-public-data)
 
-Each section explains the options with small code samples. Each option has
-three lists: **Benefits**, **Limitations** and **Performance**. Performance has
-its own list because the engine must be fast, and the cost of a choice should
-be visible at a glance. Each section ends with a **suggested choice**. The
-suggestions are starting points for discussion. None of them has been decided.
-
-The code samples are illustrations, simplified to show one idea. They are
-written in modern C++ (C++20). Data lives in standard containers. Raw pointers
-appear only where data crosses a C interface (MPI, a plugin, a GPU API). Owning
-pointers are `std::unique_ptr` or `std::shared_ptr`, and `new` never appears.
-
-<details>
-<summary><b>C++ used on this page</b> (for readers who know older C++)</summary>
-
-- `std::vector<T>`: a growable array that owns its memory and frees it
-  automatically. `v[i]` is as fast as a raw array access; `v.data()` gives the
-  raw pointer for a C interface.
-- `std::span<T>` (C++20): a pointer plus a length, owning nothing. It is how a
-  function says "give me a piece of an array". It costs nothing at run time.
-- `std::unique_ptr<T>`: the single owner of an object on the heap; frees it
-  automatically. Created with `std::make_unique<T>(...)`.
-- `std::shared_ptr<const T>`: shared ownership of a read-only object; the
-  object is freed when the last owner goes away. Created with
-  `std::make_shared<T>(...)`.
-- `auto [a, b] = pair;` (structured bindings, C++17): unpacks the members of a
-  struct or pair into named variables.
-- `bool operator==(const T&) const = default;` (C++20): the compiler writes the
-  comparison of every member.
-- `template <class T> requires ...` (concepts, C++20): a template that accepts
-  only types meeting a condition, with a clear error message otherwise.
-- None of these features slow down an optimized build. The checks some of
-  them add (for example bounds checks) exist only in debug builds.
-
-</details>
+Alchemical free energy and replica exchange, which shape how systems are
+combined in a run, are discussed with the input file on
+[page 13](13-input-file-format.md).
 
 ## Introduction
 
 How we hold the parm7 data and the coordinates shapes everything else in the
-engine. The question becomes sharp once we look past plain MD to the methods
-Amber users rely on:
+engine, and the methods that need more than one system at a time (replica
+exchange, alchemical free energy, Monte Carlo moves) decide what "the system"
+must be.
 
-- A **Monte Carlo barostat** tries a new box, compares energies, and keeps or
-  undoes the move.
-- **Temperature replica exchange** runs many copies of the system at different
-  temperatures.
-- **Hamiltonian replica exchange** runs copies that differ in some parameters
-  or restraints, and needs each copy's energy under its neighbor's parameters.
-- **Alchemical free energy** methods morph molecule A into molecule B through
-  a parameter λ.
+Today's Amber programs are limited by their Fortran heritage: sander and pmemd
+keep everything in global memory, so one MPI rank holds exactly one system. A
+run with several systems (λ windows, replicas) needs a groupfile that starts
+one sander or pmemd instance per system, each with an equal share of the
+ranks. pmemd's single topology with common atoms and softcore regions makes
+alchemical changes fast, while multisander's independent copies are general
+but compute the common atoms twice.
 
-The existing Amber programs answer this differently. multisander starts one
-complete copy of the system per Hamiltonian, as separate MPI processes. pmemd
-keeps a single topology in which the atoms common to both end states are
-stored and computed once. Should we store several topologies, one shared
-topology, or support both? And what does that mean for the internal data
-structures?
-
-Our proposed answer starts with one separation: the **topology** (what the
-parm7 file describes, read-only during a run) is kept apart from the
-**state** (what changes during a run: coordinates, velocities, box,
-temperature, λ). Several replicas can then share one topology while each
-owns its own state. Most of the decisions below follow from that split:
+In C++ a system is an object, so nothing forces one system per rank. Our
+proposed design starts with one separation: the **topology** (what the parm7
+describes, read-only during a run) is kept apart from the **state** (what
+changes during a run: coordinates, velocities, box, temperature, λ). Several
+systems can then share one topology, a rank can hold as many systems as fit
+(many λ windows on one GPU node with few cores), and the input file decides how
+systems map onto ranks ([page 13, the input file format](13-input-file-format.md)).
+Most decisions on this page follow from that split:
 
 - the memory layout of the state, which every kernel touches every step;
 - the organization of the topology, which is read constantly but written
   almost never;
-- how replicas and alchemical end states are arranged;
 - how all of it reaches other MPI ranks.
 
 ```mermaid
@@ -90,11 +51,11 @@ flowchart TB
     subgraph shared["Stored once, read-only during the run"]
         T["Topology<br/>atoms, charges, types,<br/>bonded terms, parameters,<br/>exclusions, molecules, regions"]
     end
-    subgraph r0["Replica 0"]
+    subgraph r0["System 0"]
         S0["State 0<br/>coordinates, velocities,<br/>box, T₀, λ₀"]
         N0["neighbor list 0"]
     end
-    subgraph r1["Replica 1"]
+    subgraph r1["System 1"]
         S1["State 1<br/>coordinates, velocities,<br/>box, T₁, λ₁"]
         N1["neighbor list 1"]
     end
@@ -186,16 +147,16 @@ struct State {                             // one per replica
     double temperature = 300.0;
 };
 
-struct Replica {
+struct System {
     std::shared_ptr<const Topology> topology;   // shared, read-only
     State        state;                         // owned
     NeighborList nlist;                         // derived from state.xyz
 };
 
 auto top = std::make_shared<const Topology>(read_parm7("system.parm7"));
-std::vector<Replica> replicas;
+std::vector<System> systems;
 for (double T : {300.0, 310.0, 321.0, 332.0})
-    replicas.push_back({top, State{/* ... */ .temperature = T}, {}});
+    systems.push_back({top, State{/* ... */ .temperature = T}, {}});
 ```
 
 **Benefits**
@@ -473,7 +434,7 @@ double bond_energy(const Topology& top, std::span<const double> xyz) {
   MPI or a C interface as raw bytes.
 
 **Limitations**
-- Many members to broadcast; section 7 answers that.
+- Many members to broadcast; section 4 answers that.
 
 **Performance**
 - One contiguous record per term, read sequentially: the best access pattern
@@ -489,232 +450,9 @@ double bond_energy(const Topology& top, std::span<const double> xyz) {
 read together is stored together, and data that is read alone stays alone. It
 gives the best memory access for bonded kernels, and every field is named and
 typed, so offset bugs can't happen. Option A's one real advantage, a
-two-call broadcast, is available without its bookkeeping (section 7).
+two-call broadcast, is available without its bookkeeping (section 4).
 
-## 4. Several replicas
-
-**The decision:** when many replicas share one topology (temperature or
-Hamiltonian replica exchange, λ windows), how are their states stored, and
-where do they run?
-
-```mermaid
-flowchart LR
-    subgraph A["Option A: one State per replica"]
-        direction TB
-        A0["State 0: xyz[3n]"]
-        A1["State 1: xyz[3n]"]
-        A2["State 2: xyz[3n]"]
-    end
-    subgraph B["Option B: replica-major batch"]
-        direction TB
-        B0["xyz[replica][3n] in one block"]
-    end
-    A -->|"one per MPI rank or GPU<br/>(pmemd.cuda style)"| RUN1["many processes"]
-    B -->|"all on one device,<br/>one kernel launch"| RUN2["one process"]
-```
-
-### Option A: one `State` object per replica
-
-```cpp
-std::vector<Replica> replicas = make_replicas(top, temperatures);
-for (auto& r : replicas) compute_forces(*r.topology, r.state, r.nlist);
-attempt_exchanges(replicas);                // swaps T or λ, never coordinates
-```
-
-**Benefits**
-- Each replica is an ordinary system; every kernel and plugin works
-  unchanged.
-- Maps directly onto MPI: one replica (or a group of replicas) per rank.
-
-**Limitations**
-- Many small replicas on one device each launch their own kernels.
-
-**Performance**
-- On CPUs and for medium-to-large systems this is the right layout: each
-  replica fills a rank's cores.
-- On a GPU, a small system (a few thousand atoms) cannot fill the device, so
-  running small replicas one at a time leaves most of the GPU idle.
-
-### Option B: replica-major batched arrays
-
-```cpp
-struct StateBatch {                         // all replicas in one block
-    std::size_t natom = 0, nrep = 0;
-    std::vector<double> xyz;                // nrep * 3 * natom
-    std::vector<double> temperature;        // nrep
-    std::span<double> coords(std::size_t r) {
-        return {xyz.data() + r * 3 * natom, 3 * natom};
-    }
-};
-```
-
-**Benefits**
-- One kernel launch computes all replicas.
-
-**Limitations**
-- A second code path in the kernels (a batch index), and plugins must accept
-  batches or be called per replica.
-
-**Performance**
-- For many small replicas on one GPU, much faster than option A: the device is
-  full and launch overhead is paid once. On CPUs it brings little.
-
-### Suggested choice: option A now; keep option B possible
-
-**Why:** the first implementation is CPU and MPI, where one state per replica
-is the natural and fastest layout. Option B pays off only for many small
-replicas on one GPU. Two things keep it open without building it now:
-- a replica's coordinates are always reached through a `std::span` of 3n
-  numbers, which a batch can hand out just as well (`coords(r)` above);
-- the topology is shared, so a batch needs no topology changes.
-
-## 5. Alchemical changes
-
-**The decision:** for alchemical free energy (molecule A morphing into B), do
-we store two complete systems (multisander style) or one system in which the
-common atoms appear once (pmemd style)? Or both?
-
-```mermaid
-flowchart TB
-    subgraph A["Option A: independent copies"]
-        TA["Topology A (all atoms)"] --> EA["E_A, F_A"]
-        TB["Topology B (all atoms)"] --> EB["E_B, F_B"]
-        EA & EB --> MIX["mix: E = (1-λ) E_A + λ E_B"]
-    end
-    subgraph B["Option B: shared atoms, weighted regions"]
-        T["One topology:<br/>common + region A + region B"] --> R["per-region energies"]
-        R --> SUM["E = E_common + (1-λ) E_A + λ E_B<br/>(+ softcore terms)"]
-    end
-```
-
-### Option A: independent copies (multisander style)
-
-```cpp
-Replica a{std::make_shared<const Topology>(read_parm7("ligand_A.parm7")), state, {}};
-Replica b{std::make_shared<const Topology>(read_parm7("ligand_B.parm7")), state, {}};
-for (int step = 0; step < nsteps; ++step) {
-    b.state.xyz = a.state.xyz;              // keep the copies identical
-    const Result ra = compute(a), rb = compute(b);
-    const double lam = a.state.lambda;
-    for (std::size_t k = 0; k < ra.force.size(); ++k)
-        a.state.force[k] = (1 - lam) * ra.force[k] + lam * rb.force[k];
-    const double dEdl = rb.energy - ra.energy;          // for TI
-    integrate(a.state);
-}
-```
-
-**Benefits**
-- Each copy is an ordinary system, so every force term, plugin and analysis
-  works unchanged.
-- The end states may differ in anything: atom count, force field, a QM region
-  in one end state only.
-
-**Limitations**
-- The copies must be kept identical (coordinates, box) every step.
-
-**Performance**
-- About twice the cost: the common atoms (protein, water: usually over 99%)
-  are computed twice. Memory for topology and neighbor lists is doubled too.
-
-### Option B: shared atoms with weighted regions (pmemd style)
-
-```cpp
-// One topology; region A (weight 1-λ) and region B (weight λ) never interact.
-const Energies e = compute_by_region(*rep.topology, rep.state);
-const double lam  = rep.state.lambda;               // λ is state, not topology
-const double E    = e.common + (1 - lam) * e.region_a + lam * e.region_b;
-const double dEdl = e.region_b - e.region_a + e.softcore_dlambda;
-```
-
-**Benefits**
-- One set of coordinates: nothing to keep in step.
-- Energies at other λ values (for FEP and MBAR) are recombinations of the
-  stored region energies, except for the softcore terms.
-
-**Limitations**
-- Every force term must understand regions, weights, A–B exclusions and
-  softcore, external QM and ML plugins included.
-- End states that differ in many atoms, or in the model (QM in one end only),
-  are hard to express.
-
-**Performance**
-- The common part is computed once. Only the few changing atoms cost extra,
-  so a typical alchemical step costs little more than plain MD.
-- Per-region energy accumulation adds a few accumulators per kernel, which is
-  cheap if region membership is precomputed per atom (a small integer array
-  in the topology) rather than tested in the loop.
-
-### Option C: support both
-
-The two strategies are two arrangements of the same pieces: option B is one
-replica with weighted regions, and option A is two replicas whose energies and
-forces the ensemble layer mixes.
-
-```cpp
-// B: one replica, one Hamiltonian with weighted regions
-Hamiltonian h;
-h.add(mm_kernels, region_common, Weight::constant(1.0));
-h.add(mm_kernels, region_a, Weight::of_lambda([](double l) { return 1 - l; }));
-h.add(mm_kernels, region_b, Weight::of_lambda([](double l) { return l; }));
-
-// A: two plain replicas, mixed by the ensemble layer
-Ensemble ens;
-ens.add_replica(read_parm7("ligand_A.parm7"));
-ens.add_replica(read_parm7("ligand_B.parm7"));
-ens.mix_linear();                           // uses each state's λ
-```
-
-**Benefits**
-- Users get the fast layout when it applies and the general one when it
-  doesn't, in one engine.
-
-**Limitations**
-- Two code paths to test.
-
-**Performance**
-- Each case runs at the speed of its own option. The shared/per-replica
-  topology split of section 1 already allows both.
-
-### Suggested choice: option C, built in the order B then A
-
-**Why:** option B is the performance case Amber users expect from pmemd, so
-the kernels must support weighted regions from the start. Retrofitting regions
-into kernels later would touch every kernel. Option A comes almost for free
-once replicas exist (section 4) and covers what option B can't (different
-models in the two end states). Section 1 already makes both possible: λ in the
-state, region definitions and λ-dependence in the topology.
-
-## 6. What the sampling methods require
-
-This section is a checklist, not a choice. These are the capabilities the
-methods above need from the data structures and from every force provider.
-
-| Method | Needs | Implication |
-|--------|-------|-------------|
-| Monte Carlo barostat | cheap snapshot/restore of coordinates and box; energy-only evaluation; molecule definitions | `State` is copyable; force providers offer an energy-only path; `Topology::molecules` |
-| Temperature replica exchange | one topology, many states; cheap exchanges | sections 1 and 4: exchanges swap `temperature` |
-| Hamiltonian replica exchange | cross-energies: replica i's coordinates under replica j's Hamiltonian | energies kept split by term and region, so only the differing terms are re-evaluated |
-| TI | dE/dλ every step | region energies plus the softcore derivative |
-| FEP, MBAR | energies at several λ values | region energies recombined; softcore terms re-evaluated |
-
-```cpp
-// The MC barostat move, using only the structures above.
-const State saved = rep.state;                  // snapshot: one copy of a few vectors
-const double e_old = energy_only(*rep.topology, rep.state);
-scale_box_by_molecule(rep.state, rep.topology->molecules, trial_volume);
-const double e_new = energy_only(*rep.topology, rep.state);
-if (!metropolis_accept(e_old, e_new, rep.state.temperature, /* ... */))
-    rep.state = saved;                          // restore
-```
-
-**Performance notes**
-- A snapshot copies 3n coordinates and the box: far cheaper than the energy
-  evaluations around it. Velocities and forces need not be copied for this
-  move. A `Snapshot` type holding only `xyz` and `box` makes that explicit.
-- An energy-only path skips the force accumulation, which is a large share
-  of a nonbonded kernel's time. That is why every provider should offer it.
-
-## 7. Broadcasting with MPI
+## 4. Broadcasting with MPI
 
 **The decision:** rank 0 reads the input and builds the topology. How do the
 other ranks get a copy, with few MPI calls, in a way that doesn't break when
@@ -976,7 +714,7 @@ into a compile error. The pointer rules are few and local:
 If we later need portable checkpoint files or many polymorphic types, cereal
 can replace the packer behind the same member lists.
 
-## 8. Private members and accessors, or public data?
+## 5. Private members and accessors, or public data?
 
 **The decision:** do the data structures keep their members private, with a
 getter and setter for each, or are they plain structs with public members?
@@ -1011,7 +749,7 @@ private:
 - Four functions to say "two numbers", giving exactly the access a public
   member gives.
 - Blocks structured bindings, aggregate initialization (`BondType{300.0,
-  1.09}`), compiler-written `operator==`, and the member visitor of section 7.
+  1.09}`), compiler-written `operator==`, and the member visitor of section 4.
 
 **Performance**
 - None in an optimized build: trivial getters are inlined.
@@ -1067,13 +805,14 @@ and functions that keep the rule, so "private" is informative again.
 
 - [Page 2, plugin interface](02-plugin-interface.md): coordinates and forces
   cross the boundary as one pointer and one count (interleaved layout);
-  plugins need an energy-only path and per-region energies (section 6).
+  plugins need an energy-only path and per-region energies
+  ([page 13](13-input-file-format.md)).
 - [Page 3, neighbor lists](03-neighbor-lists.md): one neighbor list per
-  replica's state; the `NeighborList` invariant of section 8.
+  replica's state; the `NeighborList` invariant of section 5.
 - [Page 4, several QM regions](04-multiple-qm-regions.md): regions are
   defined in the topology; their derived data is rebuilt after broadcast.
-- [Page 5, MPI rank groups](05-mpi-rank-groups.md): replicas map to ranks or
-  rank groups (section 4); broadcasts run on a group's communicator.
+- [Page 5, MPI rank groups](05-mpi-rank-groups.md): systems map to ranks or
+  rank groups ([page 13](13-input-file-format.md)); broadcasts run on a group's communicator.
 - [Page 9, precision and determinism](09-precision-and-determinism.md) and
   [page 10, GPU portability](10-gpu-portability.md): the GPU side picks its
   own buffer layouts and converts at upload and download.

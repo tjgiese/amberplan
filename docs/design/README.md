@@ -56,3 +56,4 @@ flowchart LR
 | 10 | [GPU portability](10-gpu-portability.md) | Q7 | written |
 | 11 | [Files, input and a Python API](11-files-input-python.md) | Q13–Q15 | written |
 | 12 | [Scope, scale and the first milestone](12-scope-and-roadmap.md) | Q1, Q2, Q16, Q17 | written |
+| 13 | [The input file: systems, rank groups, tasks, alchemical and replica runs](13-input-file-format.md) | — | draft, 2026-12-02 |
