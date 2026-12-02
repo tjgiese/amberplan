@@ -1,8 +1,8 @@
-# 0. Data structures: topology, state and replicas
+# 2. Data structures: topology, state and replicas
 
-> **Approved (operator, 2026-12-02).** This page absorbed the former page 1
-> (topology, replicas and sampling methods); alchemical and replica runs are on
-> [page 13](13-input-file-format.md).
+> **Approved (operator, 2026-12-02).** This page absorbed the former page on
+> topology, replicas and sampling methods; alchemical and replica runs are on
+> [page 4](04-input-file-format.md).
 
 This page covers the data structures the rest of the engine is built on:
 
@@ -14,7 +14,7 @@ This page covers the data structures the rest of the engine is built on:
 
 Alchemical free energy and replica exchange, which shape how systems are
 combined in a run, are discussed with the input file on
-[page 13](13-input-file-format.md).
+[page 4](04-input-file-format.md).
 
 ## Introduction
 
@@ -37,7 +37,7 @@ describes, read-only during a run) is kept apart from the **state** (what
 changes during a run: coordinates, velocities, box, temperature, λ). Several
 systems can then share one topology, a rank can hold as many systems as fit
 (many λ windows on one GPU node with few cores), and the input file decides how
-systems map onto ranks ([page 13, the input file format](13-input-file-format.md)).
+systems map onto ranks ([page 4, the input file format](04-input-file-format.md)).
 Most decisions on this page follow from that split:
 
 - the memory layout of the state, which every kernel touches every step;
@@ -68,8 +68,7 @@ flowchart TB
 
 ### The use case these choices serve
 
-The suggestions assume what the architecture record already decided (Q2, Q5,
-Q8, Q9 and Q13 in `ARCHITECTURE.md`):
+The suggestions assume what has already been decided:
 
 - **A CPU implementation first**, in double precision. The data structures
   are designed so that several GPUs or nodes can be added later.
@@ -81,7 +80,7 @@ Q8, Q9 and Q13 in `ARCHITECTURE.md`):
   for a checkpoint.
 - **The topology is read once.** Rank 0 reads the input and sends it to the
   other ranks. It does not change during the run: regions are fixed at setup
-  (Q6, decided).
+  (decided).
 - **High performance is a requirement.** Where convenience and speed conflict
   in the inner loops, speed wins. Outside the inner loops (setup, I/O,
   orchestration), clarity wins.
@@ -100,7 +99,7 @@ replicas share.
 | bonds, angles, dihedrals, exclusions, LJ tables | topology | fixed by the parm7 |
 | molecules (atom ranges) | topology | needed by the MC barostat; fixed |
 | named selections (ligand, QM region, region A/B atoms) | topology | which particles a name refers to; fixed |
-| which method acts on which selection, λ weights, softcore | Hamiltonian ([page 13](13-input-file-format.md)) | the energy model; differs between end states of an MM → QM/MM change |
+| which method acts on which selection, λ weights, softcore | Hamiltonian ([page 4](04-input-file-format.md)) | the energy model; differs between end states of an MM → QM/MM change |
 | **λ value** | **state** | differs per replica; swapped in exchanges |
 | **target temperature** | **state** | differs per replica in T-REMD; swapped |
 | coordinates, velocities, forces, box | state | change every step |
@@ -111,7 +110,7 @@ The rule: the topology says **what the molecule is**. The state says **where
 it is now, and at which λ and temperature**. How its energy is computed (which
 method acts on which atoms, with which λ weights) is a third part, the
 Hamiltonian, discussed with multi-system and QM/MM runs on
-[page 13](13-input-file-format.md).
+[page 4](04-input-file-format.md).
 
 ### Option A: one object holds everything
 
@@ -805,16 +804,16 @@ and functions that keep the rule, so "private" is informative again.
 
 ## What else it affects
 
-- [Page 2, plugin interface](02-plugin-interface.md): coordinates and forces
-  cross the boundary as one pointer and one count (interleaved layout);
+- [Page 5, plugins](05-plugins-mpi-and-library-versions.md): coordinates and
+  forces cross the boundary as one pointer and one count (interleaved layout);
   plugins need an energy-only path and per-region energies
-  ([page 13](13-input-file-format.md)).
-- [Page 3, neighbor lists](03-neighbor-lists.md): one neighbor list per
+  ([page 4](04-input-file-format.md)).
+- [Page 5, the MPI sections](05-plugins-mpi-and-library-versions.md#7-tasks-that-share-ranks):
+  systems map to ranks or rank groups ([page 4](04-input-file-format.md));
+  broadcasts run on a group's communicator.
+- [Page 6, neighbor lists](06-neighbor-lists.md): one neighbor list per
   replica's state; the `NeighborList` invariant of section 5.
-- [Page 4, several QM regions](04-multiple-qm-regions.md): regions are
+- [Page 7, QM and ML regions](07-qm-ml-regions.md): regions are
   defined in the topology; their derived data is rebuilt after broadcast.
-- [Page 5, MPI rank groups](05-mpi-rank-groups.md): systems map to ranks or
-  rank groups ([page 13](13-input-file-format.md)); broadcasts run on a group's communicator.
-- [Page 9, precision and determinism](09-precision-and-determinism.md) and
-  [page 10, GPU portability](10-gpu-portability.md): the GPU side picks its
-  own buffer layouts and converts at upload and download.
+- GPU builds: the GPU side picks its own buffer layouts and converts at upload
+  and download.

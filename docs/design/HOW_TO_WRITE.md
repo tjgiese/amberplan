@@ -16,9 +16,10 @@ changed and why before committing.
 
 ## Sources (read these before writing)
 
-1. `docs/ARCHITECTURE.md`: the working record and the question register. A
-   question marked decided is shown as decided, with the decision, at the top of
-   its page. Never present it as open.
+1. `docs/ARCHITECTURE.md`: the earlier working record, to be revised later
+   from these pages. A point marked decided there is shown as decided, with
+   the decision, at the top of its page. Never present it as open. Do not cite
+   its question numbers: the pages are standalone discussion pages.
 2. `docs/sources/`: the operator's own words (prompts, session comments,
    answers). Use them to write the introduction: paraphrase and reword them,
    together with your own contributions. Never attribute your own words to the
@@ -26,13 +27,13 @@ changed and why before committing.
    summary, not the operator's words.
 3. `docs/examples/`: code sketches supplied for discussion (ideas, not
    templates).
-4. The other pages: they must stay consistent with each other. Page 0 (data
+4. The other pages: they must stay consistent with each other. Page 2 (data
    structures) is approved and is the model for style and depth.
 
 ## What every page contains, in this order
 
 1. **Title** `# N. <issue>`, then a short note block: draft status and date, and
-   any **decided** questions stated with their decision.
+   any **decided** points stated with their decision.
 2. **A numbered list of the page's sections** (one per decision).
 3. **The page's conventions:** a sentence saying that each option has
    Benefits, Limitations and Performance lists and each decision ends with a
@@ -68,7 +69,7 @@ know only older C++, when the page uses newer features.
   when they make the loop simpler; say that they are views.
 - **Owning pointers are smart pointers** (`std::unique_ptr`, `std::shared_ptr`),
   created with `std::make_unique` / `std::make_shared`. **`new` never appears.**
-- Coordinates and forces are page 0's interleaved arrays (`x0 y0 z0 x1 ...`).
+- Coordinates and forces are page 2's interleaved arrays (`x0 y0 z0 x1 ...`).
 - Every force constant comes with its formula (for example "E = k (r − r0)², k in
   kcal/mol/Å²").
 - Samples are illustrations, 5–30 lines, simplified to show one idea. Say so
@@ -77,7 +78,7 @@ know only older C++, when the page uses newer features.
 ## Writing rules
 
 - Plain words, short sentences; define each term the first time.
-- Name things, not bare numbers: "the plugin interface (page 2)", not "#2".
+- Name things, not bare numbers: "the plugin interface (page 5)", not "#5".
 - Facts about other codes (LAMMPS, GROMACS, OpenMM, pmemd) are stated only when
   checked; otherwise mark them "(unverified)" or leave them out.
 - When the operator explains something in a session, add the words verbatim to

@@ -1,8 +1,8 @@
-# 3. Neighbor lists between the engine and plugins
+# 6. Neighbor lists between the engine and plugins
 
 > **Draft (2026-12-02), new page format.** Builds on
-> [page 0](00-data-structures.md) (interleaved coordinates, one state per
-> system) and [page 2](02-plugin-interface.md) (plugins, fragments, requests).
+> [page 2](02-data-structures.md) (interleaved coordinates, one state per
+> system) and [page 5](05-plugins-mpi-and-library-versions.md) (plugins, fragments, requests).
 
 1. [Who builds a plugin's neighbor list](#1-who-builds-a-plugins-neighbor-list)
 2. [The one documented format](#2-the-one-documented-format)
@@ -24,7 +24,7 @@ Different plugins may need a neighbor list, and different packages implement
 neighbor lists differently. So a plugin should say whether it needs one and,
 if so, in which form. The engine builds a list for its own MM kernels anyway.
 The questions are whether plugins can reuse it, and in which form it crosses
-the interface. Page 2 settled how data crosses: C views of engine-owned
+the interface. Page 5 settled how data crosses: C views of engine-owned
 containers, with nested lists as offsets plus indices (CSR), which holds the
 same information as LAMMPS's per-atom lists.
 
@@ -56,7 +56,7 @@ flowchart LR
 ```
 
 A neighbor list belongs to one system's state, because each system has its
-own coordinates (page 0). The exclusions it uses come from the shared
+own coordinates (page 2). The exclusions it uses come from the shared
 topology.
 
 ## 1. Who builds a plugin's neighbor list
@@ -103,7 +103,7 @@ struct MlFragmentState {
 
 ### Option C: each plugin declares what it wants
 
-The capability struct of page 2 says whether the plugin wants the engine's
+The capability struct of page 5 says whether the plugin wants the engine's
 list and with which cutoff. The engine supplies the documented format to those
 that ask, and coordinates and box to the others.
 
@@ -143,7 +143,7 @@ to. Allowing only one format (section 2) keeps the engine's side bounded.
 - What message-passing ML models consume directly.
 
 **Limitations**
-- Doesn't match page 2's rule for nested lists (CSR).
+- Doesn't match page 5's rule for nested lists (CSR).
 
 **Performance**
 - One entry per pair; on a GPU it's ready for the model with no conversion.
@@ -171,7 +171,7 @@ for (std::int64_t r = 0; r < nb.n_rows; ++r)
 ```
 
 **Benefits**
-- Page 2's nested-list rule, and the same information as LAMMPS's per-atom
+- Page 5's nested-list rule, and the same information as LAMMPS's per-atom
   lists.
 - A full list (each pair in both rows) suits ML models and per-atom work.
 - `build_id` lets a plugin rebuild its own derived data only when the list
@@ -198,7 +198,7 @@ indices.
 A QM plugin rarely wants a neighbor list for its own atoms: a QM region is
 small. But QM/MM needs one thing that is a neighbor-list job: choosing the
 **embedding charges**, the MM particles (virtual sites such as TIP4P M
-included) within the embedding cutoff of the QM region. Page 2's request
+included) within the embedding cutoff of the QM region. Page 5's request
 carries exactly those positions and charges.
 
 ```cpp
@@ -222,17 +222,18 @@ fill_embedding(request, state.xyz, topology.charges, embed);         // virtual 
 
 ### Suggested choice: the engine builds the embedding list from its own neighbor list
 
-**Why:** together with the link atoms the engine places (Q21, decided), this
+**Why:** together with the link atoms the engine places (decided), this
 keeps all geometry handling in the engine. QM plugins receive atoms and point
 charges and nothing else.
 
 ## What else it affects
 
-- [Page 0](00-data-structures.md): one neighbor list per system state;
+- [Page 2](02-data-structures.md): one neighbor list per system state;
   `NeighborList` is the example of a class with an invariant.
-- [Page 2](02-plugin-interface.md): "wants a neighbor list" and its cutoff are
-  capabilities; the request carries the list view and the embedding.
-- [Page 4](04-multiple-qm-regions.md): link atoms and periodic images come
-  from the same engine geometry code as the shifts in a neighbor list.
-- [Page 13](13-input-file-format.md): several systems per rank means several
+- [Page 4](04-input-file-format.md): several systems per rank means several
   lists per rank, one per system.
+- [Page 5](05-plugins-mpi-and-library-versions.md): "wants a neighbor list"
+  and its cutoff are capabilities; the request carries the list view and the
+  embedding.
+- [Page 7](07-qm-ml-regions.md): link atoms and periodic images come
+  from the same engine geometry code as the shifts in a neighbor list.

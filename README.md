@@ -10,7 +10,7 @@ interacting MM, QM and ML regions.
   one design issue with a picture, explains the options with small modern-C++
   examples, lists their benefits, limitations and performance, and ends with a
   suggested choice for discussion. Start with
-  [page 0, data structures](docs/design/00-data-structures.md).
+  [page 2, data structures](docs/design/02-data-structures.md).
 - **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**: the working record: the
   original guidelines, reviewers' notes, and the register of questions with the
   decisions made so far.

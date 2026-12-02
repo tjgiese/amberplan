@@ -1,16 +1,16 @@
-# 11. Files, the existing tools, and Python
+# 3. Files, the existing tools, and Python
 
 > **Draft (2026-12-02), new page format.** The input format (systems,
 > Hamiltonians, groups, tasks, the groupfile converter) moved to
-> [page 13](13-input-file-format.md).
+> [page 4](04-input-file-format.md).
 > **Decided (operator, 2026-11-30):**
-> - **Q13:** read the existing parm7, rst7, NetCDF, DISANG and mdin files;
+> - Read the existing parm7, rst7, NetCDF, DISANG and mdin files;
 >   a new JSON format replaces mdin, with a converter from mdin. The reader
 >   detects JSON or mdin, and stops with an error message when an mdin uses
 >   unsupported options.
-> - **Q14:** keep tleap and parmchk2 unchanged initially; replace them
+> - Keep tleap and parmchk2 unchanged initially; replace them
 >   eventually.
-> - **Q15:** thin Python bindings for setup and analysis are required; a full
+> - Thin Python bindings for setup and analysis are required; a full
 >   Python API is optional, not required. Embedding Python can be a pain, and
 >   someone who doesn't use it shouldn't be forced to build it.
 
@@ -25,7 +25,7 @@ are illustrations in modern C++ (C++20).
 
 Users notice this part first: their existing parm7 and rst7 files, their mdin
 inputs and their scripts. The decisions above keep all of them working and
-add a structured input (page 13) and Python bindings.
+add a structured input (page 4) and Python bindings.
 
 One guideline frames the Python question. A workflow tool, even a visual
 node editor, should generate validated inputs and run configurations. It
@@ -53,7 +53,7 @@ flowchart LR
     MD --> CV
     JS --> RJ
     DI --> RJ
-    RP & RC & CV & RJ --> BC["MPI broadcast<br/>(page 0)"]
+    RP & RC & CV & RJ --> BC["MPI broadcast<br/>(page 2)"]
     PY -.->|"writes JSON or<br/>calls the readers"| RJ
 ```
 
@@ -72,10 +72,10 @@ the readers produce?
   stored as zero-mass "atoms" would leak into every kernel.
 
 **Performance**
-- Kernels would pay for layouts chosen for files, not for computation (page 0,
+- Kernels would pay for layouts chosen for files, not for computation (page 2,
   section 3).
 
-### Option B: readers convert into page 0's structures, once, on rank 0
+### Option B: readers convert into page 2's structures, once, on rank 0
 
 ```cpp
 Topology read_parm7(const std::filesystem::path& file) {
@@ -84,7 +84,7 @@ Topology read_parm7(const std::filesystem::path& file) {
     top.charges = scale_charges(raw.real("CHARGE"));            // parm7 stores q * 18.2223
     top.bonds   = bonds_from(raw.ints("BONDS_INC_HYDROGEN"),
                              raw.ints("BONDS_WITHOUT_HYDROGEN"));   // → 0-based Bond{i, j, type}
-    top.virtual_sites = extra_points_to_virtual_sites(raw);     // TIP4P/Ew M sites (page 13)
+    top.virtual_sites = extra_points_to_virtual_sites(raw);     // TIP4P/Ew M sites (page 4)
     return top;
 }
 
@@ -98,9 +98,9 @@ RunPlan read_input(const std::filesystem::path& file) {
 - Every format quirk lives in one reader; everything downstream sees one
   model.
 - 0-based indices everywhere inside the engine, so plugins never see 1-based
-  ones (page 3).
+  ones (page 6).
 - The mdin converter is the single place that knows mdin and groupfile rules
-  (page 13).
+  (page 4).
 
 **Limitations**
 - Writers (restart, trajectory, and a parm7 writer if ParmEd round-trips are
@@ -154,7 +154,7 @@ NB_MODULE(amber, m) {
 - Setup ("build a RunPlan, write JSON") and analysis ("read results, look at
   coordinates") are what the decision requires, and both happen outside the
   step loop.
-- Page 0's interleaved coordinates map onto an n × 3 NumPy array with no copy.
+- Page 2's interleaved coordinates map onto an n × 3 NumPy array with no copy.
 
 **Limitations**
 - Bindings must follow the engine's C++ types (handled by the binding
@@ -177,9 +177,9 @@ Python.
 
 ## What else it affects
 
-- [Page 0](00-data-structures.md): readers produce `Topology`, `State` and
+- [Page 2](02-data-structures.md): readers produce `Topology`, `State` and
   the `RunPlan`, then broadcast them.
-- [Page 13](13-input-file-format.md): the JSON format and the mdin/groupfile
+- [Page 4](04-input-file-format.md): the JSON format and the mdin/groupfile
   converter.
-- [Page 3](03-neighbor-lists.md): 0-based indices inside the engine.
-- [Page 12](12-scope-and-roadmap.md): which formats the first milestone reads.
+- [Page 6](06-neighbor-lists.md): 0-based indices inside the engine.
+- [Page 1](01-scope-and-roadmap.md): which formats the first milestone reads.

@@ -14,3 +14,24 @@ design pages can paraphrase them faithfully. Typos are left as written.
 ## On replicas, alchemical layouts and the input file format
 
 > I think the replicas section can be simplified. A topology should be able to support the pmemd style, and it's pretty trivial to then implement the sander style. The discussion of the replicas isn't going to be useful (the developers are alchemical free energy experts, and the discussion is very elementary). The statement that Hamiltonian replica exchange needs energies and not forces is not useful. If one accepts the exchange, one needs those forces. If one doesn't accept the exchange, one needs the old forces. I'd probably calculate the energies and forces twice: stored in two sets of arrays, and then select the one that the algorithm chooses. The place where one doesn't need forces is in the FEP/MBAR analysis.  We should. There should be a separate page that discusses the input file format. We should be able to read the old-style amber inputs, but we can also design a new-style input that generalizes how one can use amber. For example, pmemd and sander can only store a single system/topology per mpi rank. If one needs to keep multiple copies for alchemical free energy or replica exchange simulations, then currently one needs to write a groupfile with Nrank lines: each line is the CLI options to launch a separate MPI instance of sander. The reason is because pmemd/sander stores everything in global memory. When we switch to C++, we can have a single rank store multiple systems to get around that limitation. This would allow us to easily include many lambda states on a GPU node that only has a few cores, for example. Also, the pmemd/mpi creates uniform sized MPI communicators for each groupfile process instance. That doesn't make sense if one of the systems is pure MM and the other is pure QM. So the generalized input file should allow one to assign a communicator group size. One should also be able to assign (virtually-mapped) ranks within each split-communicator to separate parts of the calculation (if a comm group is size 6, then one should be able to say: the first 2 ranks of the comm group are assigned to the base mm calculation and the other 4 are reserved for a semiempirical QM calculation... this is more important when mixing low- and high cost methods -- pure MM vs ab initio QM, where the QM might need hundreds of cores but the MM only scales to 32 cores, for example). I have many more comments, but I need a break.
+
+## On the page order (reorganization)
+
+> amberplan: reorganize the markdown pages so they are ordered by:
+> 1. Scope, scale and the roadmap
+> 2. Data structures: topology, state and replicas
+> 3. Files, the existing tools, and Python
+> 4. Multiple systems, QM/MM, and the input file
+> 5. Incorporate these 3 pages into a single, new page (they do not need to be itemized like the list below)
+> a. Plugins: the interface, fragments, and MPI
+> b. MPI: tasks that share ranks, and plugins with their own MPI
+> c. ML codes that need different library versions
+> 6. Neighbor lists between the engine and plugins
+> 7. Incorporate these 3 pages into a single, new page (they do not need to be itemized like the list below):
+> a. Long-range electrostatics with QM and ML regions
+> b. Several QM regions and polarizable force fields
+> c. Regions, coupling schemes and force composition
+> Archive the GPU portability and the build matrix and the Numerical precision and determinism markdown pages. These are not very useful. The GPU developers will not gain anything from this.
+> Did I miss anything?
+
+> Nobody knows what the Qn numbers are. We're dropping the issues idea, so these will be standalone discussion pages for the time being. We might reintroduce Qn citations in the future. We might later look at architecture.md and these pages in the future to draft a revised architecture.md file later

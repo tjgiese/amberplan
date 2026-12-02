@@ -139,7 +139,7 @@ Open questions:
   in fixed-charge MM needs one QM calculation per step. When there are several
   QM regions, or a polarizable force field, the pieces polarize each other:
   how should they exchange that response? Explained on
-  [design page 4](design/04-multiple-qm-regions.md).
+  [design page 7](design/07-qm-ml-regions.md#8-several-qm-regions-or-a-polarizable-force-field).
   Options (answer with one key, or "Other" in your own words):
   - **Q4-A** Each region is polarized by a fixed-charge analogue of the others (fitted charges, induced dipoles), iterated to self-consistency.
   - **Q4-B** Regions interact through exact atomic-orbital integrals (unclear between ab initio and semiempirical methods).
@@ -526,7 +526,7 @@ prompt was meant for you to modify the architecutre and update the
 docs/design files appropriately".
 
 The rule as adopted (the reviewer's proposal; explained with code on
-[design page 2](design/02-plugin-interface.md#how-data-crosses-the-boundary-decided)):
+[design page 5](design/05-plugins-mpi-and-library-versions.md#1-how-data-crosses-the-boundary-decided)):
 
 1. Plain C at the binary boundary: functions, C structs, fixed-width
    integers, floating point, pointer-plus-count pairs. No standard-library

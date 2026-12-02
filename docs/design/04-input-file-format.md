@@ -1,10 +1,11 @@
-# 13. Multiple systems, QM/MM, and the input file
+# 4. Multiple systems, QM/MM, and the input file
 
 > **Draft (2026-12-02).** Written from the operator's comments of 2026-12-02
 > (`docs/sources/operator-session-2026-12-02.md`). It overlaps with
-> [page 5 (MPI rank groups)](05-mpi-rank-groups.md) and
-> [page 11 (files, input, Python)](11-files-input-python.md); those pages will
-> be folded into this one or trimmed once this draft is agreed.
+> the MPI sections of
+> [page 5 (plugins, MPI and library versions)](05-plugins-mpi-and-library-versions.md#7-tasks-that-share-ranks)
+> and with [page 3 (files, input, Python)](03-files-input-python.md); those
+> parts will be folded into this page or trimmed once this draft is agreed.
 
 This page is about runs that hold more than one system: alchemical free
 energy (several λ windows, two end states) and replica exchange. It asks what
@@ -22,7 +23,7 @@ among the parts of each system.
 8. [Assigning ranks inside a group to tasks](#8-assigning-ranks-inside-a-group-to-tasks)
 9. [The new input format](#9-the-new-input-format)
 
-As on [page 0](00-data-structures.md), each option has **Benefits**,
+As on [page 2](02-data-structures.md), each option has **Benefits**,
 **Limitations** and **Performance** lists, and each decision ends with a
 **suggested choice** for discussion. Code samples are modern C++ (C++20):
 data in standard containers, owning pointers as smart pointers, raw pointers
@@ -45,7 +46,7 @@ This follows from how sander and pmemd are built:
   expensive one (MM with ab initio QM), all of its ranks run the same code.
   The QM part might use hundreds of cores while the MM part scales to about 32.
 
-In C++ a system is an object ([page 0](00-data-structures.md)), so none of
+In C++ a system is an object ([page 2](02-data-structures.md)), so none of
 these limits is necessary. QM/MM adds one more question that the pure-MM
 programs never had to answer: two systems can contain **the same atoms but a
 different energy model**. In an MM → QM/MM free-energy calculation, the end
@@ -82,7 +83,7 @@ parts can systems share?
 | Part | Holds | Changes during the run? | Shared between systems? |
 |------|-------|------------------------|-------------------------|
 | **Topology** | every particle (real atoms and virtual sites), charges, types, bonded terms, MM parameters, exclusions, molecules, named selections ("ligand", "QM water") | no | yes, when the particles are the same |
-| **Hamiltonian** | the force providers: which method (MM kernels, a QM plugin, an ML plugin) acts on which selection, which MM terms each one replaces, its λ weight, the QM/MM coupling (embedding, link atoms) | no (regions are fixed at setup, Q6) | yes, when the energy model is the same |
+| **Hamiltonian** | the force providers: which method (MM kernels, a QM plugin, an ML plugin) acts on which selection, which MM terms each one replaces, its λ weight, the QM/MM coupling (embedding, link atoms) | no (regions are fixed at setup, decided) | yes, when the energy model is the same |
 | **State** | coordinates, velocities, box, λ, temperature, evaluation slots | yes | never |
 
 ```cpp
@@ -130,7 +131,7 @@ Sharing follows from the table:
 **Performance**
 - The Hamiltonian is walked once per step (a few providers), through virtual
   calls at the orchestration level. The inner loops are inside each provider
-  and see only spans of contiguous data, as on page 0.
+  and see only spans of contiguous data, as on page 2.
 
 ### Suggested choice: three parts, each shared independently
 
@@ -138,7 +139,7 @@ Sharing follows from the table:
 particles and different energy models. Neither "the topology is the
 Hamiltonian" (pmemd, sander) nor "each system owns everything" (one object per
 system) expresses that without duplication or special cases. Three parts do.
-The Hamiltonian holds polymorphic providers, so it is broadcast with page 0's
+The Hamiltonian holds polymorphic providers, so it is broadcast with page 2's
 rule for `unique_ptr<Base>` members (a type tag, then the object).
 
 ## 2. Alchemical end states
@@ -294,8 +295,8 @@ step. Keeping M in one shared topology avoids both.
 ### Link atoms and constraints
 
 - **Link atoms** are the mirror image of virtual sites: particles the QM
-  provider needs that are not in the topology. The engine places them (Q21,
-  decided), so they belong to the Hamiltonian's QM/MM coupling and exist only
+  provider needs that are not in the topology. The engine places them
+  (decided), so they belong to the Hamiltonian's QM/MM coupling and exist only
   for the QM provider.
 - **Constraints.** A rigid TIP4P water (SETTLE) that becomes QM usually should
   not stay rigid in its QM end state. Which constraints apply is a modeling
@@ -359,7 +360,7 @@ void attempt(System& s, ExchangeSlots& slots, const Hamiltonian& partner /* , ..
 
 ## 5. Reading the existing Amber inputs
 
-**Already decided (Q13):** read parm7, rst7, NetCDF, DISANG and mdin
+**Already decided:** read parm7, rst7, NetCDF, DISANG and mdin
 unchanged, and add a new input format with a converter from mdin.
 
 ### Suggested choice: read groupfiles through the converter
@@ -421,7 +422,7 @@ for (auto& sys : my_systems) step(sys);     // stepped in turn, or batched on a 
 
 **Limitations**
 - The step loop handles several systems per rank. With no global state
-  (page 0) that is natural.
+  (page 2) that is natural.
 
 **Performance**
 - Systems in a group share its ranks. On a GPU, small systems can be batched
@@ -562,7 +563,7 @@ everything and integrates. Tasks may also overlap: a rank can belong to several 
 runs one after another in the order the input lists them (the same order on
 every rank, so collectives stay matched). For example, MM on ranks 0–7 and QM
 on ranks 0–127. Then the code above becomes one split per task.
-[Page 5](05-mpi-rank-groups.md) discusses the trade-off.
+[Page 5](05-plugins-mpi-and-library-versions.md#7-tasks-that-share-ranks) discusses the trade-off.
 
 **Benefits**
 - Each provider runs at the rank count it scales to.
@@ -570,7 +571,7 @@ on ranks 0–127. Then the code above becomes one split per task.
 
 **Limitations**
 - Providers in different tasks exchange data every step, through a defined
-  interface (page 2's plugin interface must allow it).
+  interface (page 5's plugin interface must allow it).
 
 **Performance**
 - The QM task gets the ranks it can use, and the MM task doesn't waste ranks
@@ -586,7 +587,7 @@ one task covering all its ranks is exactly option A.
 
 ## 9. The new input format
 
-**Already decided (Q13):** a new structured input format (JSON), with a
+**Already decided:** a new structured input format (JSON), with a
 converter from mdin. Here is what an input with the features above could look
 like: an MM → QM/MM transformation in two λ windows plus an MM reference. The
 key names are illustrations, not proposed final names.
@@ -636,7 +637,7 @@ struct RunPlan {                       // what the JSON input becomes
     std::vector<HamiltonianPlan> hamiltonians;
     std::vector<SystemPlan>      systems;
     std::vector<GroupPlan>       groups;
-    template <class F> void visit_members(F&& f) {      // page 0, section 4
+    template <class F> void visit_members(F&& f) {      // page 2, section 4
         f(topologies); f(selections); f(hamiltonians); f(systems); f(groups);
     }
 };
@@ -656,7 +657,7 @@ struct RunPlan {                       // what the JSON input becomes
 - Users must learn the three-part model (topology, Hamiltonian, state).
 
 **Performance**
-- Read once by rank 0 and broadcast as a `RunPlan` (page 0, section 4). It has
+- Read once by rank 0 and broadcast as a `RunPlan` (page 2, section 4). It has
   no effect on the speed of the run.
 
 ### Suggested choice: the structure above, names to be settled
@@ -668,16 +669,18 @@ structure, so the engine has one code path.
 
 ## What else it affects
 
-- [Page 0, data structures](00-data-structures.md): systems are objects; the
+- [Page 2, data structures](02-data-structures.md): systems are objects; the
   topology and the Hamiltonian are shared read-only through
   `shared_ptr<const ...>`; the plan and the Hamiltonian's polymorphic
   providers are broadcast with the member visitor and the pointer rules.
-- [Page 2, plugin interface](02-plugin-interface.md): a provider receives its
-  task's communicator, reports its energy separately and accepts a λ weight;
-  QM plugins receive real atoms plus embedding charges, never virtual sites.
-- [Page 4, several QM regions](04-multiple-qm-regions.md): each QM region is
-  a provider in the Hamiltonian with its own selection and task.
-- [Page 5, MPI rank groups](05-mpi-rank-groups.md): groups and tasks here are
-  the user-facing side of the rank groups discussed there.
-- [Page 11, files, input and Python](11-files-input-python.md): the file
+- [Page 3, files, input and Python](03-files-input-python.md): the file
   formats and the Python interface; the input-format part moves here.
+- [Page 5, plugins](05-plugins-mpi-and-library-versions.md): a provider
+  receives its task's communicator, reports its energy separately and accepts
+  a λ weight; QM plugins receive real atoms plus embedding charges, never
+  virtual sites.
+- [Page 5, the MPI sections](05-plugins-mpi-and-library-versions.md#7-tasks-that-share-ranks):
+  groups and tasks here are the user-facing side of the rank groups discussed
+  there.
+- [Page 7, QM and ML regions](07-qm-ml-regions.md): each QM region is
+  a provider in the Hamiltonian with its own selection and task.

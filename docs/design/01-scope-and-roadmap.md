@@ -1,15 +1,15 @@
-# 12. Scope, scale and the roadmap
+# 1. Scope, scale and the roadmap
 
 > **Draft (2026-12-02), new page format.**
 > **Decided (operator, 2026-11-30):**
-> - **Q1:** the first users are Amber developers, running pure MM, QM/MM,
+> - The first users are Amber developers, running pure MM, QM/MM,
 >   ML/MM and pure-ML simulations.
-> - **Q2:** the target is multi-node domain decomposition (MPI across nodes).
+> - The target is multi-node domain decomposition (MPI across nodes).
 >   The CPU implementation comes first, with data structures designed so that
 >   several GPUs or nodes can be added later.
-> - **Q16:** initially just CPU; later, code versions for the various CUDA/HIP
+> - Initially just CPU; later, code versions for the various CUDA/HIP
 >   precision standards.
-> - **Q17:** a CPU implementation of each step first. Only then optimize with
+> - A CPU implementation of each step first. Only then optimize with
 >   GPUs, keeping the eventual GPU implementation in mind when designing the
 >   CPU code.
 
@@ -25,9 +25,9 @@ across nodes as the scale target; developers as the first users, with all
 four kinds of simulation in view. The other pages add one constraint on the
 order. Some features must be in the core from the first phase, because adding
 them later would mean rewriting every kernel:
-- **λ-weighted providers and term masks** (pages 7 and 13);
-- **several systems per rank** (page 13);
-- **two evaluation slots** (page 13).
+- **λ-weighted providers and term masks** (pages 4 and 7);
+- **several systems per rank** (page 4);
+- **two evaluation slots** (page 4).
 
 This page proposes a phase order that respects that constraint.
 
@@ -50,7 +50,7 @@ flowchart LR
 - Each phase proves one part of the architecture.
 
 **Limitations**
-- Starts on the GPU, against the decision (Q17: CPU first).
+- Starts on the GPU, against the decision to build the CPU version first.
 - Puts multi-system runs and weights last, although the kernels need them
   from the start.
 
@@ -62,12 +62,12 @@ flowchart LR
 
 | Phase | Proves | Pages |
 |-------|--------|-------|
-| 1. MM core (CPU) | topology/state split, interleaved state, per-term structs, PME, providers with weights and term masks, several systems per rank, MPI broadcast and groups | 0, 7, 13 |
-| 2. Multi-system runs | pmemd-style alchemical changes, TI/FEP/MBAR energies, replica exchange with two evaluation slots, the groupfile converter | 13 |
-| 3. One QM plugin | the plugin interface, fragments, the QM task, embedding (cutoff, surface charges), slots and commit | 2, 3, 5, 8 |
-| 4. One ML plugin | PyTorch, batching, workers if stacks conflict | 2, 6 |
-| 5. Composites | several QM regions (fixed-charge iteration), ONIOM, composite Ewald, MM → QM/MM transformations | 4, 7, 8, 13 |
-| 6. GPU backends | the backend interface, SPFP/DPFP, the CPU as reference | 9, 10 |
+| 1. MM core (CPU) | topology/state split, interleaved state, per-term structs, PME, providers with weights and term masks, several systems per rank, MPI broadcast and groups | 2, 4, 7 |
+| 2. Multi-system runs | pmemd-style alchemical changes, TI/FEP/MBAR energies, replica exchange with two evaluation slots, the groupfile converter | 4 |
+| 3. One QM plugin | the plugin interface, fragments, the QM task, embedding (cutoff, surface charges), slots and commit | 5, 6, 7 |
+| 4. One ML plugin | PyTorch, batching, workers if stacks conflict | 5 |
+| 5. Composites | several QM regions (fixed-charge iteration), ONIOM, composite Ewald, MM → QM/MM transformations | 4, 7 |
+| 6. GPU backends | the backend interface, SPFP/DPFP, the CPU as reference | — |
 
 **Benefits**
 - Follows the decisions: CPU first, GPU later.
@@ -82,7 +82,7 @@ flowchart LR
 
 **Performance**
 - The CPU reference exists before any GPU work, so every GPU kernel is tested
-  against it (page 9, reference build).
+  against it.
 - Designing the CPU kernels with GPU layouts in mind (interleaved state,
   per-term records, fixed-point-ready accumulation) follows the decision to
   keep the GPU implementation in view.
@@ -102,7 +102,7 @@ kernel depends on into phase 1, where they cost the least.
 2. **Energy conservation** in NVE over a fixed number of steps, within a
    stated drift.
 3. **Reproducibility:** two runs of the reference build give bit-identical
-   trajectories (page 9). The same run on different numbers of MPI ranks
+   trajectories. The same run on different numbers of MPI ranks
    agrees within tolerance.
 4. **Several systems per rank:** λ windows run as several systems on one rank
    give the same energies as one system per rank.
