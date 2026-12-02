@@ -1,91 +1,375 @@
-# 13. The input file: systems, rank groups and tasks
+# 13. Multiple systems, QM/MM, and the input file
 
-> **Draft (2026-12-02).** New page, written from the operator's comments of
-> 2026-12-02 (`docs/sources/operator-session-2026-12-02.md`). It overlaps with
+> **Draft (2026-12-02).** Written from the operator's comments of 2026-12-02
+> (`docs/sources/operator-session-2026-12-02.md`). It overlaps with
 > [page 5 (MPI rank groups)](05-mpi-rank-groups.md) and
 > [page 11 (files, input, Python)](11-files-input-python.md); those pages will
 > be folded into this one or trimmed once this draft is agreed.
 
-This page asks how a user describes a run: which systems it contains, how
-the MPI ranks are divided among them, and which ranks inside a group do which
-part of the work.
+This page is about runs that hold more than one system: alchemical free
+energy (several λ windows, two end states) and replica exchange. It asks what
+a "system" is when some systems use QM/MM, and how the user describes all of
+it in the input, including how the MPI ranks are divided among systems and
+among the parts of each system.
 
-1. [Reading the existing Amber inputs](#1-reading-the-existing-amber-inputs)
-2. [Several systems in one run, and on one rank](#2-several-systems-in-one-run)
-3. [Dividing the ranks into groups](#3-dividing-the-ranks-into-groups)
-4. [Assigning ranks inside a group to tasks](#4-assigning-ranks-inside-a-group-to-tasks)
-5. [The new input format](#5-the-new-input-format)
-6. [Alchemical end states: one topology, or two systems](#6-alchemical-end-states-one-topology-or-two-systems)
-7. [What replica exchange and free-energy methods require](#7-what-replica-exchange-and-free-energy-methods-require)
+1. [What a system is: topology, Hamiltonian and state](#1-what-a-system-is)
+2. [Alchemical end states](#2-alchemical-end-states)
+3. [What QM/MM changes](#3-what-qmmm-changes)
+4. [What replica exchange and free-energy methods require](#4-what-replica-exchange-and-free-energy-methods-require)
+5. [Reading the existing Amber inputs](#5-reading-the-existing-amber-inputs)
+6. [Several systems in one run, and on one rank](#6-several-systems-in-one-run)
+7. [Dividing the ranks into groups](#7-dividing-the-ranks-into-groups)
+8. [Assigning ranks inside a group to tasks](#8-assigning-ranks-inside-a-group-to-tasks)
+9. [The new input format](#9-the-new-input-format)
 
 As on [page 0](00-data-structures.md), each option has **Benefits**,
-**Limitations** and **Performance** lists and each section ends with a
+**Limitations** and **Performance** lists, and each decision ends with a
 **suggested choice** for discussion. Code samples are modern C++ (C++20):
-data in standard containers, raw pointers and handles only at the MPI C
-interface, and no `new`.
+data in standard containers, owning pointers as smart pointers, raw pointers
+and handles only at the MPI and plugin C interfaces, and no `new`.
 
 ## Introduction
 
-Today a run with several systems (λ windows, replicas of a replica exchange)
-is described by a **groupfile**: one line per system, each line the command
-line of a separate sander or pmemd instance. This follows from how sander and
-pmemd are built:
+Today a run with several systems is described by a **groupfile**: one line per
+system, each line the command line of a separate sander or pmemd instance.
+This follows from how sander and pmemd are built:
 
 - **One system per process.** Both keep the system in global (module) memory,
   so a process can hold only one. Twelve λ windows need at least twelve MPI
-  processes, even on a GPU node with four cores that could hold all twelve.
-- **Uniform groups.** pmemd's MPI mode splits the ranks into equal groups,
-  one per groupfile line. That fits when every system costs the same. It
-  stops fitting when one system is pure MM and another is pure QM: the QM
-  system may need hundreds of cores while the MM system scales to about 32.
-- **No division inside a system.** When one system mixes a cheap method and
-  an expensive one (MM with ab initio QM), all of its ranks run the same code,
-  so the MM part runs on the QM part's core count, or the QM part is starved.
+  processes, even on a GPU node with four cores whose GPU could hold all
+  twelve.
+- **Uniform groups.** pmemd's MPI mode splits the ranks into equal groups, one
+  per groupfile line. That fits when every system costs the same. It stops
+  fitting when one system is pure MM and another is QM/MM.
+- **No division inside a system.** When one system mixes a cheap method and an
+  expensive one (MM with ab initio QM), all of its ranks run the same code.
+  The QM part might use hundreds of cores while the MM part scales to about 32.
 
-In C++ a system is an object (page 0), so these limits are not needed. The
-new input format should let the user say:
-- which systems exist;
-- how many ranks each **group** gets, sizes chosen per group;
-- which systems each group holds, several per group if desired;
-- inside a group, which ranks do which **task**. For example, in a group of
-  6 ranks, ranks 0–1 compute the MM part and ranks 2–5 the semiempirical QM
-  part.
-
-The rank numbers inside a group are virtual: "rank 2 of this group" is mapped
-onto a real MPI rank when the run starts. The user writes the layout once,
-for any machine.
+In C++ a system is an object ([page 0](00-data-structures.md)), so none of
+these limits is necessary. QM/MM adds one more question that the pure-MM
+programs never had to answer: two systems can contain **the same atoms but a
+different energy model**. In an MM → QM/MM free-energy calculation, the end
+states differ not in which atoms exist but in how their energy is computed.
+That separates "what the molecule is" (the topology) from "how its energy is
+computed" (the Hamiltonian), and both of those from "where it is now" (the
+state).
 
 ```mermaid
 flowchart TB
-    W["MPI_COMM_WORLD<br/>(ranks 0–37)"]
-    W -->|"split by group"| G0 & G1 & G2
-    subgraph G0["group 'windows' (4 ranks)<br/>systems: λ = 0.0, 0.1, ... 1.0 (11 systems)"]
-        T0["task 'mm': ranks 0–3"]
+    subgraph IN["Input file"]
+        SYS["systems: topology +<br/>Hamiltonian + λ, T"]
+        GRP["groups: size,<br/>which systems"]
+        TSK["tasks: which ranks<br/>run which providers"]
     end
-    subgraph G1["group 'qmmm' (32 ranks)<br/>system: complex with QM region"]
-        T1a["task 'mm': ranks 0–1"]
-        T1b["task 'qm': ranks 2–31"]
+    subgraph RUN["Run"]
+        T[("Topology<br/>(shared, read-only)")]
+        H1["Hamiltonian MM"]
+        H2["Hamiltonian QM/MM"]
+        S1["State λ=0"]
+        S2["State λ=1"]
     end
-    subgraph G2["group 'ref' (2 ranks)<br/>system: pure MM reference"]
-        T2["task 'mm': ranks 0–1"]
-    end
+    SYS --> T & H1 & H2 & S1 & S2
+    GRP -->|"MPI_Comm_split<br/>per group"| R1["group communicators"]
+    TSK -->|"MPI_Comm_split<br/>per task"| R2["task communicators<br/>(MM: 2 ranks, QM: 30 ranks)"]
+    H2 -.->|"its QM provider<br/>runs on"| R2
 ```
 
-## 1. Reading the existing Amber inputs
+## 1. What a system is
 
-**The decision (already made, Q13):** read parm7, rst7, NetCDF, DISANG and
-mdin unchanged, and add a new input format with a converter from mdin. What
-remains is how the groupfile fits in.
+**The decision:** what makes up one system in a multi-system run, and which
+parts can systems share?
+
+| Part | Holds | Changes during the run? | Shared between systems? |
+|------|-------|------------------------|-------------------------|
+| **Topology** | every particle (real atoms and virtual sites), charges, types, bonded terms, MM parameters, exclusions, molecules, named selections ("ligand", "QM water") | no | yes, when the particles are the same |
+| **Hamiltonian** | the force providers: which method (MM kernels, a QM plugin, an ML plugin) acts on which selection, which MM terms each one replaces, its λ weight, the QM/MM coupling (embedding, link atoms) | no (adaptive QM/MM aside) | yes, when the energy model is the same |
+| **State** | coordinates, velocities, box, λ, temperature, evaluation slots | yes | never |
+
+```cpp
+struct System {
+    std::shared_ptr<const Topology>    topology;      // what the molecule is
+    std::shared_ptr<const Hamiltonian> hamiltonian;   // how its energy is computed
+    State                              state;         // where it is now
+};
+
+struct ForceProvider {                                // MM kernels, a QM plugin, an ML plugin
+    virtual ~ForceProvider() = default;
+    virtual void evaluate(const Topology&, const State&, Evaluation&, bool forces) = 0;
+};
+
+struct ProviderUse {
+    std::unique_ptr<ForceProvider> provider;
+    Selection particles;      // which particles it acts on
+    TermMask  replaces;       // which MM terms it replaces (e.g. electrostatics inside the QM region)
+    Weight    weight;         // constant, 1 - λ, or λ
+    std::string task;         // which rank task runs it (section 8)
+};
+
+struct Hamiltonian { std::vector<ProviderUse> providers; };
+```
+
+Sharing follows from the table:
+- **Temperature replica exchange:** one topology and one Hamiltonian, shared
+  by all systems.
+- **Hamiltonian replica exchange with changed parameters or restraints:**
+  separate Hamiltonians (or separate topologies, when MM parameters differ).
+- **MM → QM/MM:** one topology, two Hamiltonians.
+
+**Benefits**
+- The model can change without the molecule changing, which is what MM → QM/MM
+  and ML/MM transformations need.
+- Each part is shared exactly as far as it is the same, through
+  `shared_ptr<const ...>`.
+- QM and ML settings stay out of the topology, which keeps the parm7 meaning
+  of "topology" intact.
+
+**Limitations**
+- One more object for kernels and plugins to receive. In practice a provider
+  receives the topology and the state, and the Hamiltonian is what calls it.
+
+**Performance**
+- The Hamiltonian is walked once per step (a few providers), through virtual
+  calls at the orchestration level. The inner loops are inside each provider
+  and see only spans of contiguous data, as on page 0.
+
+### Suggested choice: three parts, each shared independently
+
+**Why:** QM/MM free-energy calculations need two systems with identical
+particles and different energy models. Neither "the topology is the
+Hamiltonian" (pmemd, sander) nor "each system owns everything" (one object per
+system) expresses that without duplication or special cases. Three parts do.
+The Hamiltonian holds polymorphic providers, so it is broadcast with page 0's
+rule for `unique_ptr<Base>` members (a type tag, then the object).
+
+## 2. Alchemical end states
+
+**The decision:** how is a transformation between two end states expressed?
+
+The pmemd style weights **atom regions**: common atoms (weight 1), region A
+(weight 1 − λ), region B (weight λ), with softcore. With a Hamiltonian made of
+providers, the same idea generalizes: the λ weights apply to **providers and
+term sets**, and changing atoms becomes one special case.
+
+```mermaid
+flowchart LR
+    subgraph ONE["One system, weighted providers"]
+        P1["MM, all kept terms<br/>weight 1"]
+        P2["term set A<br/>weight 1 − λ"]
+        P3["term set B<br/>weight λ"]
+    end
+    subgraph TWO["Two systems, mixed"]
+        HA["Hamiltonian A"] --> MX["ensemble layer:<br/>(1 − λ) E_A + λ E_B"]
+        HB["Hamiltonian B"] --> MX
+    end
+    ATOMS["changing atoms:<br/>A = terms involving region A atoms"] -.-> ONE
+    MODEL["changing model:<br/>A = MM terms on the ligand<br/>B = QM on the ligand"] -.-> ONE
+```
+
+### Option A: two systems, mixed by the ensemble layer (multisander style)
+
+```cpp
+System a{top, hamiltonian_mm,   state_a};
+System b{top, hamiltonian_qmmm, state_b};    // same topology, other model
+// each step: b.state.xyz = a.state.xyz; evaluate both; mix with λ
+```
+
+**Benefits**
+- Any two end states: different atoms, different models, different methods.
+- No λ weights inside providers: each system is an ordinary system.
+
+**Limitations**
+- The coordinates of the two systems must be kept identical every step.
+
+**Performance**
+- Everything common to both end states is computed twice. For a change of a
+  few atoms in a solvated protein that is nearly double cost.
+
+### Option B: one system, weights on providers and term sets (pmemd style, generalized)
+
+```cpp
+// Changing atoms (classic pmemd): A and B are the terms involving each region.
+h.providers.push_back({mm_kernels(), all,      TermMask::except_regions_ab(), Weight::constant(1)});
+h.providers.push_back({mm_kernels(), region_a, TermMask::involving(region_a), Weight::one_minus_lambda(), /*softcore*/});
+h.providers.push_back({mm_kernels(), region_b, TermMask::involving(region_b), Weight::lambda(), /*softcore*/});
+```
+
+**Benefits**
+- One set of coordinates, nothing to keep in step.
+- Energies at other λ values are recombinations of the per-provider energies
+  (except softcore terms).
+
+**Limitations**
+- Every provider must report its energy separately and accept a weight;
+  MM kernels must support term masks and softcore.
+
+**Performance**
+- The common part is computed once, so a step with a few changing atoms costs
+  little more than plain MD.
+- Term masks are precomputed per term in the topology's term lists (a small
+  flag per bond, angle, pair class), not tested per interaction at run time.
+
+### Suggested choice: option B as the fast path, option A as the general one
+
+**Why:** option B is what Amber users expect from pmemd for changing atoms,
+and the weights must be in the kernels from the start, because adding them
+later would touch every kernel. Once providers report separate, weighted
+energies, option A needs no new support: it is two systems with ordinary
+Hamiltonians. Section 3 shows both for a change of model.
+
+## 3. What QM/MM changes
+
+QM/MM adds three things that MM-only multi-system runs never meet.
+
+### The end states can differ in model, not atoms
+
+For MM → QM/MM of a ligand L, the topology is the same at both ends:
+
+| Provider | Selection | Replaces | Weight (one-system form) |
+|----------|-----------|----------|--------------------------|
+| MM kernels | everything | nothing, except the terms below | 1 |
+| MM kernels | L | L's internal bonded and electrostatic terms, and L–environment electrostatics | 1 − λ |
+| QM plugin | L's real atoms, with link atoms | the same terms, now computed by QM with the environment's charges as embedding | λ |
+
+L's Lennard-Jones interactions with the environment stay in the first row.
+QM/MM keeps them as MM terms at both ends.
+
+```cpp
+auto qm = std::make_unique<QmPlugin>(load_plugin("libdftb.so"), qm_settings);
+h_one.providers.push_back({mm_kernels(), all, TermMask::except(qm_replaced(L)), Weight::constant(1), "mm"});
+h_one.providers.push_back({mm_kernels(), L,   qm_replaced(L),                   Weight::one_minus_lambda(), "mm"});
+h_one.providers.push_back({std::move(qm), L,  qm_replaced(L),                   Weight::lambda(), "qm"});
+```
+
+The two-system form (section 2, option A) uses the same rows split into two
+Hamiltonians: rows 1+2 at weight 1 for system A, rows 1+3 at weight 1 for
+system B. The QM provider runs in its own rank task (section 8), because it
+costs far more than the MM part.
+
+### Virtual sites: TIP4P/Ew and other extra-point models
+
+TIP4P/Ew water has a massless charge site M, placed from O, H1 and H2 each
+step. QM codes generally don't accept such sites as QM atoms. If a water
+becomes QM, the topology still stays shared:
+
+- **Topology:** every particle, with its kind. M is a **virtual site** with
+  zero mass, a charge, and a construction rule from O, H1 and H2. (parm7
+  stores M as a zero-mass "atom"; the reader turns it into a virtual site.)
+- **State:** virtual sites are never integrated. Before any provider runs,
+  they are rebuilt from their frame atoms. That's the same in both end states.
+- **Hamiltonian:**
+  - The QM provider receives only the **real atoms** of its selection (O, H1
+    and H2 of the QM water), so M never reaches the QM code as an atom.
+  - Every other charge, including the M sites of the surrounding MM waters,
+    reaches the QM code as an embedding point charge, which QM codes accept.
+  - The QM water's own M charge belongs to the MM electrostatic terms that the
+    QM replaces: present at λ = 0, off at λ = 1 (weight 1 − λ in the
+    one-system form). The QM density then represents that water's whole charge
+    distribution. Its Lennard-Jones (on O) stays with the MM terms that are
+    kept.
+- **Forces:** after all providers' weighted forces are summed, the force on
+  each virtual site is passed back to its frame atoms through the
+  construction rule (chain rule). This happens once per step, the same at
+  every λ.
+
+```cpp
+struct VirtualSite {
+    int site;                        // particle index of M
+    std::array<int, 3> frame;        // O, H1, H2
+    std::array<double, 3> weights;   // M = w0 O + w1 H1 + w2 H2 (TIP4P/Ew: linear)
+};
+
+void step_forces(const System& s, Evaluation& out) {
+    build_virtual_sites(s.topology->virtual_sites, s.state.xyz);    // positions of M
+    for (const auto& use : s.hamiltonian->providers)
+        add_weighted(use, *s.topology, s.state, out);               // QM sees real atoms only
+    spread_virtual_site_forces(s.topology->virtual_sites, out.force);  // M → O, H1, H2
+}
+```
+
+Giving the QM end state its own topology with a 3-site water would make the
+two end states differ in particle count. The one-system form would then be
+impossible, and the two-system form would need a coordinate mapping every
+step. Keeping M in one shared topology avoids both.
+
+### Link atoms and constraints
+
+- **Link atoms** are the mirror image of virtual sites: particles the QM
+  provider needs that are not in the topology. The engine places them (Q21,
+  decided), so they belong to the Hamiltonian's QM/MM coupling and exist only
+  for the QM provider.
+- **Constraints.** A rigid TIP4P water (SETTLE) that becomes QM usually should
+  not stay rigid in its QM end state. Which constraints apply is a modeling
+  choice, so it belongs with the Hamiltonian or the integrator settings, not
+  the topology. In the one-system form, a constraint that differs between end
+  states is a known difficulty, to be discussed separately.
+
+### Suggested choice: model differences in the Hamiltonian, particles in the topology
+
+**Why:** with this split, every QM/MM case above is expressed without a
+second topology:
+- an MM → QM/MM change;
+- a QM water with an M site;
+- link atoms;
+- different constraints.
+
+The topology lists particles and MM parameters, which are identical at both
+ends. The Hamiltonian says who computes what, at which weight, and the input
+file (section 9) says which ranks run each provider.
+
+## 4. What replica exchange and free-energy methods require
+
+This is a checklist, not a choice: what these methods need from the
+structures above and from every force provider.
+
+| Method | Needs | Implication |
+|--------|-------|-------------|
+| Hamiltonian replica exchange, Monte Carlo moves (barostat, others) | energies **and** forces of both candidates; the accepted one continues with its own forces | two evaluation slots per system; the algorithm selects one, with no recomputation |
+| TI | dE/dλ every step | per-provider energies plus softcore derivatives (section 2) |
+| FEP, MBAR | energies at other λ values, **no forces** | an energy-only path in every provider; per-provider energies recombined, softcore terms re-evaluated |
+| Temperature replica exchange | exchanges swap temperatures | temperature is state |
+
+```cpp
+struct Evaluation {
+    double energy = 0.0;
+    std::vector<double> force;               // 3 * nparticle
+    std::vector<double> provider_energy;     // one per ProviderUse, for TI/FEP/MBAR
+};
+
+struct ExchangeSlots {
+    std::array<Evaluation, 2> eval;          // [current, trial]
+    int current = 0;
+};
+
+// Hamiltonian exchange attempt: evaluate the trial into the spare slot,
+// then keep whichever the algorithm chooses.
+void attempt(System& s, ExchangeSlots& slots, const Hamiltonian& partner /* , ... */) {
+    Evaluation& trial = slots.eval[1 - slots.current];
+    evaluate(partner, *s.topology, s.state, trial, /*forces=*/true);
+    if (metropolis_accept(slots.eval[slots.current].energy, trial.energy /* , ... */))
+        slots.current = 1 - slots.current;   // trial forces become live
+}
+```
+
+**Performance notes**
+- Two evaluation slots cost one more force array per system (3n doubles),
+  small next to neighbor lists and PME grids. Switching slots costs nothing.
+- In QM/MM runs the QM provider dominates every evaluation. The energy-only
+  path helps FEP/MBAR only for the MM providers, because a QM energy costs
+  nearly as much as energy plus forces.
+
+## 5. Reading the existing Amber inputs
+
+**Already decided (Q13):** read parm7, rst7, NetCDF, DISANG and mdin
+unchanged, and add a new input format with a converter from mdin.
 
 ### Suggested choice: read groupfiles through the converter
 
 A groupfile becomes a new-format input with one group per line: equal sizes,
 one system each, one task using all of the group's ranks. That reproduces
-pmemd's behavior exactly. Users then edit the generated input to use what the
-groupfile can't express (unequal groups, several systems per group, tasks).
+pmemd's behavior exactly. Users then edit the generated input to use what
+the groupfile can't express.
 
 ```cpp
-// Converter: each groupfile line becomes one group with one system.
 RunPlan from_groupfile(const std::vector<std::string>& lines, int world_size) {
     RunPlan plan;
     const int size = world_size / static_cast<int>(lines.size());   // pmemd's rule
@@ -100,25 +384,24 @@ RunPlan from_groupfile(const std::vector<std::string>& lines, int world_size) {
 }
 ```
 
-**Why:** old inputs keep working with no special code path in the engine. The
-engine reads only one plan format, and the converter is the single place
-that knows groupfile rules.
+**Why:** old inputs keep working, and the engine reads only one plan format.
+The converter is the single place that knows groupfile rules.
 
-## 2. Several systems in one run
+## 6. Several systems in one run
 
-**The decision:** can one group (and so one rank) hold more than one system?
+**The decision:** can one group, and so one rank, hold more than one system?
 
 ### Option A: one system per group (the groupfile model)
 
 **Benefits**
-- Simple, and identical to today.
+- Identical to today.
 
 **Limitations**
-- Twelve λ windows need at least twelve ranks, even where fewer would do.
+- Twelve λ windows need at least twelve ranks.
 
 **Performance**
-- A GPU node with few cores can't run more windows than it has cores, even if
-  the GPU has room for all of them. The GPU stays underused.
+- A GPU node with few cores can't run more windows than it has cores, even
+  when the GPU has room for all of them.
 
 ### Option B: a group holds a list of systems
 
@@ -127,35 +410,31 @@ struct GroupPlan {
     std::string name;
     int size = 1;                           // ranks in this group
     std::vector<std::size_t> systems;       // indices into RunPlan::systems
-    std::vector<TaskPlan> tasks;            // section 4
+    std::vector<TaskPlan> tasks;            // section 8
 };
-
-// On each rank of the group: all of the group's systems, stepped in turn
-// (or batched on the GPU), each with its own state and evaluations (page 0).
-for (auto& sys : my_group.systems) step(sys);
+for (auto& sys : my_systems) step(sys);     // stepped in turn, or batched on a GPU
 ```
 
 **Benefits**
-- Many λ windows on one GPU node with few cores, as the operator described.
-- Exchanges between systems of the same group need no MPI messages.
+- Many λ windows on one GPU node with few cores.
+- Exchanges between systems of one group need no MPI messages.
 
 **Limitations**
-- The step loop must handle several systems per rank. Page 0's design (no
-  global state, one `System` object each) already makes that natural.
+- The step loop handles several systems per rank. With no global state
+  (page 0) that is natural.
 
 **Performance**
-- Systems in one group share the group's ranks, so their steps run one after
-  another on the CPU, or together in one batch on a GPU. For small systems on
-  a GPU, batching fills the device. On CPUs, one system per group is usually
-  faster, and the user can still choose that.
+- Systems in a group share its ranks. On a GPU, small systems can be batched
+  to fill the device. On CPUs, one system per group is usually faster, and
+  the user can still choose that.
 
 ### Suggested choice: option B
 
-**Why:** it removes the one-system-per-process limit, which is the main
-reason groupfiles exist. It costs nothing when a user asks for one system per
+**Why:** it removes the one-system-per-process limit, the main reason
+groupfiles exist, and costs nothing when the user asks for one system per
 group.
 
-## 3. Dividing the ranks into groups
+## 7. Dividing the ranks into groups
 
 **The decision:** how are the ranks divided among groups?
 
@@ -165,38 +444,35 @@ group.
 - Nothing to specify.
 
 **Limitations**
-- Wrong whenever systems differ in cost (pure MM next to pure QM).
+- Wrong whenever systems differ in cost: an MM system next to a QM/MM one.
 
 **Performance**
-- The cheap groups finish each step and wait for the expensive one, so many
-  ranks sit idle.
+- Cheap groups finish each step and wait for the expensive one.
 
 ### Option B: a size per group, given in the input
 
 ```cpp
-// Split MPI_COMM_WORLD by group; sizes come from the plan.
 Communicator split_into_groups(const RunPlan& plan, const Communicator& world) {
     int color = 0, first = 0;
     for (int g = 0; g < static_cast<int>(plan.groups.size()); ++g) {
         if (world.rank() < first + plan.groups[g].size) { color = g; break; }
         first += plan.groups[g].size;
     }
-    return world.split(color, world.rank());   // wraps MPI_Comm_split
+    return world.split(color, world.rank());           // MPI_Comm_split inside
 }
 
-class Communicator {                           // owns an MPI communicator
+class Communicator {                                    // owns an MPI communicator
 public:
     Communicator split(int color, int key) const {
         MPI_Comm out = MPI_COMM_NULL;
-        MPI_Comm_split(comm_, color, key, &out);   // C interface
+        MPI_Comm_split(comm_, color, key, &out);        // C interface
         return Communicator(out);
     }
     int rank() const { int r = 0; MPI_Comm_rank(comm_, &r); return r; }
     ~Communicator() { if (owned_ && comm_ != MPI_COMM_NULL) MPI_Comm_free(&comm_); }
-    // move-only: copying would free the same communicator twice
-    Communicator(Communicator&& o) noexcept : comm_(std::exchange(o.comm_, MPI_COMM_NULL)),
-                                              owned_(o.owned_) {}
-    Communicator(const Communicator&) = delete;
+    Communicator(Communicator&& o) noexcept
+        : comm_(std::exchange(o.comm_, MPI_COMM_NULL)), owned_(o.owned_) {}
+    Communicator(const Communicator&) = delete;         // freeing twice would be a bug
 private:
     explicit Communicator(MPI_Comm c, bool owned = true) : comm_(c), owned_(owned) {}
     MPI_Comm comm_ = MPI_COMM_NULL;
@@ -204,21 +480,18 @@ private:
 };
 ```
 
-The input is checked at start-up: the group sizes must add up to the number
-of ranks the job was started with, or the run stops with a message naming
-both numbers.
+At start-up the group sizes must add up to the job's rank count, or the run
+stops with a message naming both numbers.
 
 **Benefits**
-- The user matches ranks to cost: 32 ranks for the QM group, 2 for the MM
-  reference.
-- Equal groups remain available (the converter writes them).
+- Ranks match cost: 32 for the QM/MM system, 2 for an MM reference.
 
 **Limitations**
 - The user must know roughly what each system costs.
 
 **Performance**
-- Ranks go where the work is, which is the whole point. Idle time depends on
-  how well the user balances the groups.
+- Ranks go where the work is. Idle time depends on how well the groups are
+  balanced.
 
 ### Option C: sizes chosen automatically from estimated costs
 
@@ -227,57 +500,53 @@ both numbers.
 
 **Limitations**
 - Cost models for QM, ML and MM methods on different hardware are hard to get
-  right. A wrong estimate is worse than a user's choice, because it's hidden.
+  right, and a wrong hidden estimate is worse than a visible choice.
 
 **Performance**
-- Good only as far as the cost model is good.
+- Only as good as the cost model.
 
-### Suggested choice: option B, with option C perhaps later as a helper that suggests sizes
+### Suggested choice: option B; option C perhaps later as a helper that suggests sizes
 
 **Why:** the user knows the cost of an ab initio QM region far better than any
-model we could ship. Explicit sizes are predictable and easy to check. An
-automatic helper can later write suggested sizes into the input for the user
-to accept or change.
+model we could ship. Explicit sizes are predictable and easy to check.
 
-## 4. Assigning ranks inside a group to tasks
+## 8. Assigning ranks inside a group to tasks
 
-**The decision:** inside one group, can different ranks do different parts
-of the calculation?
+**The decision:** inside one group, can different ranks run different
+providers of the Hamiltonian?
 
-This matters most when a system mixes a cheap method and an expensive one. MM
-for a solvated protein may scale to about 32 ranks, while an ab initio QM
-region in the same system can use hundreds. If all of the group's ranks must
-run every part, either the MM part runs on far more ranks than it can use, or
-the QM part gets far fewer than it needs.
+This matters most in QM/MM. MM for a solvated protein may scale to about 32
+ranks, while an ab initio QM region in the same system can use hundreds. If
+every rank of the group runs every provider, one of them runs at the wrong
+scale.
 
-### Option A: every rank of the group runs every part
+### Option A: every rank of the group runs every provider
 
 **Benefits**
-- Simple: one communicator per group.
+- One communicator per group.
 
 **Limitations**
-- The group size must suit every part at once, which is impossible when the
-  parts scale differently.
+- The group size must suit every provider at once.
 
 **Performance**
-- With 200 ranks, the MM part spends most of its time in communication. With
-  32 ranks, the QM part runs several times slower than it could.
+- With 200 ranks the MM part spends most of its time communicating. With 32,
+  the QM part runs several times slower than it could.
 
-### Option B: tasks with rank ranges inside the group
+### Option B: tasks with virtual rank ranges inside the group
 
 The input names the tasks of a group and gives each a range of the group's
-virtual ranks. The engine creates one communicator per task (an `MPI_Comm_split`
-of the group communicator) and gives each force provider the communicator of
-its task.
+**virtual** ranks ("ranks 0–1 of this group"), mapped onto real MPI ranks at
+start-up. Each `ProviderUse` names its task (section 1). The engine splits
+the group communicator once per task and gives each provider its task's
+communicator.
 
 ```cpp
 struct TaskPlan {
-    std::string name;      // "mm", "qm", ...: which force provider(s) it runs
+    std::string name;      // matches ProviderUse::task: "mm", "qm", ...
     int first = 0;         // first virtual rank within the group
-    int count = 1;         // number of ranks
+    int count = 1;
 };
 
-// On each rank: find my task in my group and make its communicator.
 Communicator split_into_tasks(const GroupPlan& g, const Communicator& group) {
     int color = -1;
     for (int t = 0; t < static_cast<int>(g.tasks.size()); ++t)
@@ -287,219 +556,124 @@ Communicator split_into_tasks(const GroupPlan& g, const Communicator& group) {
 }
 ```
 
-Each step, the tasks' results meet on the group communicator: the QM task
-sends its energy and its forces on QM and link atoms to the MM task, which
-integrates. Whether tasks may overlap (one rank in two tasks, running them
-one after the other) is a further choice. Page 5 discusses it for rank groups
-in general.
+Each step the tasks' results meet on the group communicator. The QM task sends
+its energy and the forces on QM and link atoms to the MM task, which sums
+everything and integrates. Whether tasks may overlap (one rank in two tasks,
+taking turns) is discussed for rank groups in general on page 5.
 
 **Benefits**
-- Each part runs on the number of ranks it scales to.
-- The layout is written once, in virtual ranks, so it works on any machine
-  with enough ranks.
+- Each provider runs at the rank count it scales to.
+- The layout is written once, in virtual ranks, for any machine.
 
 **Limitations**
-- The parts must exchange data across task communicators every step, which is
-  a defined interface between force providers. Page 2's plugin interface
-  needs to allow it.
-- The user chooses the ranges (as in section 3).
+- Providers in different tasks exchange data every step, through a defined
+  interface (page 2's plugin interface must allow it).
 
 **Performance**
-- The expensive task gets the ranks it can use, and the cheap task doesn't
-  waste ranks on communication.
-- The two tasks can run at the same time, so the step takes as long as the
-  slower task, not the sum of both, when their work is independent within a
-  step (for example MM forces and QM forces from the same coordinates).
+- The QM task gets the ranks it can use, and the MM task doesn't waste ranks
+  on communication.
+- MM and QM forces come from the same coordinates, so the two tasks run at the
+  same time. A step then takes as long as the slower task, not the sum.
 
 ### Suggested choice: option B, tasks with virtual rank ranges
 
 **Why:** it is the only option that lets a cheap method and an expensive one
-share a system without one of them running at the wrong scale. It also
-generalizes cleanly: a group with one task using all of its ranks is exactly
-option A.
+share a system without one of them running at the wrong scale. A group with
+one task covering all its ranks is exactly option A.
 
-## 5. The new input format
+## 9. The new input format
 
-**The decision (already made, Q13):** a new structured input format (JSON),
-with a converter from mdin. Below is what an input with the features of
-sections 2–4 could look like. The key names are illustrations, not a
-proposal for the final names.
+**Already decided (Q13):** a new structured input format (JSON), with a
+converter from mdin. Here is what an input with the features above could look
+like: an MM → QM/MM transformation in two λ windows plus an MM reference. The
+key names are illustrations, not proposed final names.
 
 ```json
 {
+  "topologies": [ { "name": "complex", "file": "complex.parm7" } ],
+  "selections": [ { "name": "L", "mask": ":LIG" } ],
+  "hamiltonians": [
+    { "name": "mm_to_qmmm",
+      "providers": [
+        { "method": "mm", "selection": "all",
+          "except": "qm_replaced(L)", "weight": "1",       "task": "mm" },
+        { "method": "mm", "selection": "L",   "terms": "qm_replaced(L)",
+          "weight": "1-lambda", "task": "mm" },
+        { "method": "qm", "plugin": "dftb", "selection": "L",
+          "replaces": "qm_replaced(L)", "weight": "lambda", "task": "qm" } ] },
+    { "name": "mm", "providers": [ { "method": "mm", "selection": "all", "task": "mm" } ] }
+  ],
   "systems": [
-    { "name": "lambda_0.0", "topology": "complex.parm7", "coordinates": "eq.rst7",
-      "settings": "md.json", "lambda": 0.0 },
-    { "name": "lambda_0.1", "topology": "complex.parm7", "coordinates": "eq.rst7",
-      "settings": "md.json", "lambda": 0.1 },
-    { "name": "qmmm", "topology": "complex.parm7", "coordinates": "eq.rst7",
-      "settings": "qmmm.json" }
+    { "name": "w0.25", "topology": "complex", "hamiltonian": "mm_to_qmmm",
+      "coordinates": "eq.rst7", "lambda": 0.25 },
+    { "name": "w0.75", "topology": "complex", "hamiltonian": "mm_to_qmmm",
+      "coordinates": "eq.rst7", "lambda": 0.75 },
+    { "name": "ref",   "topology": "complex", "hamiltonian": "mm",
+      "coordinates": "eq.rst7" }
   ],
   "groups": [
-    { "name": "windows", "size": 4, "systems": ["lambda_0.0", "lambda_0.1"],
-      "tasks": [ { "name": "mm", "ranks": [0, 3] } ] },
-    { "name": "qmmm", "size": 32, "systems": ["qmmm"],
-      "tasks": [ { "name": "mm", "ranks": [0, 1] },
-                 { "name": "qm", "ranks": [2, 31] } ] }
+    { "name": "window_a", "size": 34, "systems": ["w0.25"],
+      "tasks": [ { "name": "mm", "ranks": [0, 1] }, { "name": "qm", "ranks": [2, 33] } ] },
+    { "name": "window_b", "size": 34, "systems": ["w0.75"],
+      "tasks": [ { "name": "mm", "ranks": [0, 1] }, { "name": "qm", "ranks": [2, 33] } ] },
+    { "name": "reference", "size": 2, "systems": ["ref"],
+      "tasks": [ { "name": "mm", "ranks": [0, 1] } ] }
   ]
 }
 ```
 
-Two λ windows share the topology file. Because page 0 shares one read-only
-topology between systems, the engine reads it once.
+One topology is read once and shared by all three systems. Two systems share
+the `mm_to_qmmm` Hamiltonian and differ only in λ, which is state. The QM/MM
+windows get 34 ranks each, 32 of them for QM. The MM reference gets 2.
 
 ```cpp
 struct RunPlan {                       // what the JSON input becomes
-    std::vector<SystemPlan> systems;
-    std::vector<GroupPlan>  groups;
-    template <class F> void visit_members(F&& f) { f(systems); f(groups); }   // page 0, section 4
+    std::vector<TopologyPlan>    topologies;
+    std::vector<SelectionPlan>   selections;
+    std::vector<HamiltonianPlan> hamiltonians;
+    std::vector<SystemPlan>      systems;
+    std::vector<GroupPlan>       groups;
+    template <class F> void visit_members(F&& f) {      // page 0, section 4
+        f(topologies); f(selections); f(hamiltonians); f(systems); f(groups);
+    }
 };
 ```
 
 **Benefits**
 - One file describes the whole run, which today takes a groupfile plus one
-  mdin per line.
-- Nested structure (systems, groups, tasks) is natural in JSON and awkward in
-  Fortran namelists.
+  mdin per line, and expresses what those can't: shared topologies,
+  Hamiltonians that differ in model, several systems per rank, unequal groups,
+  and per-provider rank counts.
+- The nesting (topologies, Hamiltonians, systems, groups, tasks) is natural in
+  JSON and awkward in Fortran namelists.
 
 **Limitations**
-- A second format to document, next to mdin (the converter keeps the old one
-  working).
+- A second format to document next to mdin; the converter keeps the old one
+  working.
+- Users must learn the three-part model (topology, Hamiltonian, state).
 
 **Performance**
-- Read once at start-up by rank 0 and broadcast as a `RunPlan`
-  (page 0, section 4). It has no effect on the speed of the run.
+- Read once by rank 0 and broadcast as a `RunPlan` (page 0, section 4). It has
+  no effect on the speed of the run.
 
-### Suggested choice: the structure above (systems, groups with sizes, tasks with rank ranges), names to be settled
+### Suggested choice: the structure above, names to be settled
 
-**Why:** it expresses everything the groupfile can and the three things it
-can't: several systems per rank, unequal groups, and different rank counts
-for different parts of one system. The groupfile converter writes the same
+**Why:** it follows the three-part model of section 1 directly, so the input
+says what the engine does: which molecule, which energy model, which state,
+and which ranks run which provider. The groupfile converter writes the same
 structure, so the engine has one code path.
-
-## 6. Alchemical end states: one topology, or two systems
-
-**The decision:** how does one topology express two alchemical end states,
-and how do we get the multisander style (independent copies) as well?
-
-Our suggestion is to **design the topology for the pmemd style, and get the
-multisander style from it.** The pmemd style is one topology with common
-atoms, a region A that is present at λ = 0, and a region B that is present at
-λ = 1, plus softcore settings. It is the hard case: every kernel must know
-region membership and weights. Once the kernels do, the multisander style
-needs no new kernel support. It is just two systems, each with an ordinary
-topology, whose energies and forces the ensemble layer mixes. Both use the
-same `Topology` and `State` types ([page 0](00-data-structures.md), section 1).
-
-```mermaid
-flowchart LR
-    subgraph P["pmemd style: one system"]
-        T1["Topology<br/>common + region A + region B<br/>+ softcore settings"] --> K1["kernels accumulate<br/>per region"]
-    end
-    subgraph S["multisander style: two systems"]
-        TA["Topology A"] --> KA["kernels"]
-        TB["Topology B"] --> KB["kernels"]
-        KA & KB --> MIX["ensemble layer mixes<br/>E and F with λ"]
-    end
-```
-
-```cpp
-// In the topology: how each region depends on λ (fixed for the run).
-struct Region {
-    std::vector<int> atoms;
-    enum class Lambda { none, one_minus, linear } dependence = Lambda::none;
-    bool softcore = false;
-};
-
-// In the state: the current λ (differs per system, swapped in exchanges).
-// Kernels accumulate per region; the weights come from state.lambda.
-struct RegionEnergies { double common = 0, a = 0, b = 0, softcore_dlambda = 0; };
-
-double total_energy(const RegionEnergies& e, double lambda) {
-    return e.common + (1 - lambda) * e.a + lambda * e.b;
-}
-double dE_dlambda(const RegionEnergies& e) { return e.b - e.a + e.softcore_dlambda; }
-```
-
-**Benefits**
-- One topology format and one set of kernels cover both styles. The
-  multisander style also covers end states that differ in their model, for
-  example QM in one end state only.
-- No global state: a rank holds as many systems as the input asks for.
-
-**Limitations**
-- Every kernel, plugins included, must accumulate energies per region and
-  apply the λ weights and softcore. This is the cost of the pmemd style, paid
-  once.
-
-**Performance**
-- In the pmemd style the common atoms (usually over 99%) are computed once, so
-  an alchemical step costs little more than plain MD.
-- Per-region accumulation is cheap when region membership is a small integer
-  per atom, precomputed in the topology, rather than a test inside the loop.
-- In the multisander style the common atoms are computed twice. It is the
-  general fallback, not the fast path.
-
-### Suggested choice: the pmemd-style topology, with the multisander style as two systems
-
-**Why:** regions and weights must be in the kernels from the start, because
-retrofitting them later would touch every kernel. Once they are there, the
-multisander style follows with no extra kernel work.
-
-## 7. What replica exchange and free-energy methods require
-
-This section is a checklist, not a choice. It lists what the methods need
-from the data structures and from every force provider. In the input, these methods
-are systems in groups (sections 2–4) plus an exchange or mixing rule.
-
-| Method | Needs | Implication for the data structures |
-|--------|-------|-------------------------------------|
-| Hamiltonian replica exchange, Monte Carlo moves (barostat, others) | energies **and** forces of both candidates: the accepted one continues with its own forces | two sets of energy and force arrays per system; the algorithm selects one, with no recomputation |
-| TI | dE/dλ every step | region energies plus the softcore derivative (section 6) |
-| FEP, MBAR | energies at other λ values, no forces | an **energy-only** path in every force provider; region energies recombined, softcore terms re-evaluated |
-| Temperature replica exchange | exchanges swap temperatures | temperature is state (page 0, section 1) |
-
-```cpp
-// Compute energies and forces for both candidates, then keep the chosen one.
-struct Evaluation {
-    double energy = 0.0;
-    std::vector<double> force;              // 3 * natom
-};
-
-struct System {
-    std::shared_ptr<const Topology> topology;
-    State state;
-    std::array<Evaluation, 2> eval;         // [current, trial]
-    int current = 0;                        // which slot holds the live forces
-};
-
-// Hamiltonian exchange attempt for system s with a partner's parameters:
-// evaluate the trial into the spare slot, then accept or keep the old one.
-void attempt(System& s, const Topology& partner, double beta /* , ... */) {
-    Evaluation& trial = s.eval[1 - s.current];
-    evaluate(partner, s.state, trial);      // energy and forces
-    if (metropolis_accept(beta, s.eval[s.current].energy, trial.energy /* , ... */))
-        s.current = 1 - s.current;          // the trial's forces become live
-    // rejected: the old slot is still valid; nothing is recomputed
-}
-```
-
-**Performance notes**
-- Two evaluation slots double the force-array memory (3n doubles per slot),
-  which is small next to neighbor lists and PME grids. Swapping a slot index
-  costs nothing, whichever way the exchange goes.
-- The energy-only path matters for FEP and MBAR, where energies at many λ
-  values are needed every few steps. Skipping force accumulation saves a large
-  share of a nonbonded kernel's time.
 
 ## What else it affects
 
-- [Page 0, data structures](00-data-structures.md): systems are objects
-  sharing a read-only topology, so a rank can hold several; the `RunPlan` is
-  broadcast with the member visitor.
-- [Page 2, plugin interface](02-plugin-interface.md): a force provider receives
-  its task's communicator, and providers in different tasks exchange
-  energies and forces each step.
+- [Page 0, data structures](00-data-structures.md): systems are objects; the
+  topology and the Hamiltonian are shared read-only through
+  `shared_ptr<const ...>`; the plan and the Hamiltonian's polymorphic
+  providers are broadcast with the member visitor and the pointer rules.
+- [Page 2, plugin interface](02-plugin-interface.md): a provider receives its
+  task's communicator, reports its energy separately and accepts a λ weight;
+  QM plugins receive real atoms plus embedding charges, never virtual sites.
+- [Page 4, several QM regions](04-multiple-qm-regions.md): each QM region is
+  a provider in the Hamiltonian with its own selection and task.
 - [Page 5, MPI rank groups](05-mpi-rank-groups.md): groups and tasks here are
   the user-facing side of the rank groups discussed there.
 - [Page 11, files, input and Python](11-files-input-python.md): the file

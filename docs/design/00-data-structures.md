@@ -99,17 +99,19 @@ replicas share.
 | atoms, names, masses, charges, atom types | topology | fixed by the parm7 |
 | bonds, angles, dihedrals, exclusions, LJ tables | topology | fixed by the parm7 |
 | molecules (atom ranges) | topology | needed by the MC barostat; fixed |
-| region definitions (common, A, B, QM, ML) | topology | which atoms belong to which region |
-| softcore settings, λ-dependence of each region | topology | *how* a region depends on λ |
+| named selections (ligand, QM region, region A/B atoms) | topology | which particles a name refers to; fixed |
+| which method acts on which selection, λ weights, softcore | Hamiltonian ([page 13](13-input-file-format.md)) | the energy model; differs between end states of an MM → QM/MM change |
 | **λ value** | **state** | differs per replica; swapped in exchanges |
 | **target temperature** | **state** | differs per replica in T-REMD; swapped |
 | coordinates, velocities, forces, box | state | change every step |
 | neighbor list | per state (derived) | built from that replica's coordinates |
 | restraint and umbrella *centers* | state | differ per window in umbrella replica exchange |
 
-The rule: the topology says **what the system is and how its energy depends
-on λ**. The state says **where the system is now, and at which λ and
-temperature**.
+The rule: the topology says **what the molecule is**. The state says **where
+it is now, and at which λ and temperature**. How its energy is computed (which
+method acts on which atoms, with which λ weights) is a third part, the
+Hamiltonian, discussed with multi-system and QM/MM runs on
+[page 13](13-input-file-format.md).
 
 ### Option A: one object holds everything
 
