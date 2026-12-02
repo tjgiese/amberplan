@@ -1,387 +1,248 @@
-# 7. Regions and how they couple
+# 7. Regions, coupling schemes and force composition
 
-Survey questions: **Q3** (coupling schemes), **Q5** (regions on different
-devices), **Q6** (regions that change during a run).
+> **Draft (2026-12-02), new page format.** Builds on
+> [page 13](13-input-file-format.md), where a system's energy model is its
+> **Hamiltonian**: a list of force providers, each with a selection, the MM
+> terms it replaces, a weight and a rank task. Decided background:
+> electrostatic embedding, additive, ONIOM possible (Q3); everything that can
+> run on the GPU runs there (Q5); regions are fixed at setup (Q6).
 
-## The concern, in the operator's words
+1. [Regions and couplings as providers](#1-regions-and-couplings-as-providers)
+2. [Additive and subtractive composition](#2-additive-and-subtractive-composition)
+3. [Force composition: who writes which forces, in which order](#3-force-composition)
+4. [Placement on devices](#4-placement-on-devices)
+5. [What fixed regions buy](#5-what-fixed-regions-buy)
 
-The purpose of the rewrite, as the operator stated it (2026-11-29):
+Each option has **Benefits**, **Limitations** and **Performance** lists and
+each decision ends with a **suggested choice** for discussion. Code samples
+are illustrations in modern C++ (C++20).
 
-> The purpose of the rewrite is to create a fresh code base that better
-> supports GPU acceleration, QM/MM, machine learning models, and composite
-> systems composed of multiple MM, QM, and machine learning regions that can
-> interact with each other.
+## Introduction
 
-And two of the original guidelines that touch regions directly:
+The point of the rewrite is a fresh code base for GPU acceleration, QM/MM,
+ML models, and **composite systems**: several MM, QM and ML regions in one
+simulation, interacting with each other. The original guidelines asked for
+separate index lists for QM atoms, boundary MM atoms and link atoms (so that
+nothing copies the whole system), and for explicit accumulation semantics:
+every array that receives forces or energies must say whether it is
+overwritten (`=`) or added to (`+=`), especially where QM/MM forces add onto
+MM forces.
 
-> Maintain distinct index lists/masks for QM atoms, active/boundary MM atoms,
-> and link atoms to avoid unnecessary full-system copies.
+Earlier drafts described a composite system as a graph of regions and
+couplings. Page 13 gives that graph a concrete form:
+- a **region** is a selection with a provider that computes it;
+- a **coupling** is the set of MM terms a provider replaces, together with
+  what its request carries (embedding charges, page 2).
 
-> **Explicit Accumulation Semantics:** Clearly document and name whether
-> force/energy arrays are overwritten (`=`) or accumulated (`+=`), especially
-> where QM/MM forces add onto classical MM forces.
-
-## The problem in plain words
-
-A **composite system** is one simulation in which different groups of atoms
-are described by different models: most of the system by a classical MM force
-field, an active site by a quantum (QM) method, perhaps a ligand or a solvent
-shell by a machine-learning (ML) potential.
-
-One way to describe such a system is a **region graph**:
-
-- A **region** is a set of atoms with one model (MM, a QM method, an ML
-  potential), its numerical precision, and the device it runs on.
-- A **coupling** is an edge between two regions. It says how the two regions
-  "see" each other.
-- A **boundary** is the set of rules for covalent bonds cut between regions
-  (link atoms, moved or removed charges, which MM bond terms are kept). How
-  several QM regions and a polarizable force field see each other has its own
-  page ([page 4](04-multiple-qm-regions.md)).
-
-The common coupling schemes are:
-
-| Scheme | What the QM/ML region sees of its surroundings | Data that must flow each step |
-|--------|-----------------------------------------------|-------------------------------|
-| Mechanical embedding | nothing; QM–MM interactions are plain MM terms | coordinates in, forces out |
-| Electrostatic embedding | the MM point charges, inside its own Hamiltonian | also MM charges and positions in; forces on MM atoms out |
-| Polarizable embedding | MM charges plus induced dipoles that respond to the QM region | also an iteration between the QM density and the MM dipoles |
-
-Separately, the total energy can be **composed** in two ways:
-
-- **Additive**: E = E_QM(inner) + E_MM(outer) + E_coupling(inner, outer).
-- **Subtractive** (ONIOM style): E = E_MM(whole system) + E_QM(inner) −
-  E_MM(inner). The low-level model sees everything; the high-level model
-  corrects the inner part.
-
-The architecture has to know which schemes it must support, because each one
-needs different data to flow between regions, and because it decides who
-writes into which force array, and in what order (**force composition**).
-
-## The picture: one step in a three-region system
+The decisions left for this page are how composition works in that form, how
+forces from several providers are combined, and where providers run.
 
 ```mermaid
 flowchart LR
-    S["State<br/>(coordinates, box)"]
-    subgraph regions["Regions"]
-        MM["MM region<br/>(GPU)"]
-        QM["QM region<br/>(CPU or GPU)"]
-        ML["ML region<br/>(GPU)"]
+    S[("State<br/>xyz, box, λ")]
+    subgraph H["Hamiltonian (one system)"]
+        P1["MM kernels<br/>all particles, minus replaced terms<br/>weight 1, task 'mm', GPU"]
+        P2["QM plugin<br/>active site + link atoms<br/>replaces its MM terms<br/>weight 1, task 'qm', CPU"]
+        P3["ML plugin<br/>ligand<br/>replaces its MM terms<br/>weight 1, task 'mm', GPU"]
     end
-    C1{{"QM–MM coupling<br/>(electrostatic)"}}
-    C2{{"ML–MM coupling<br/>(mechanical)"}}
-    F[("Force buffer<br/>every term adds +=")]
-    S --> MM & QM & ML
-    MM -->|"MM charges,<br/>positions"| C1
-    C1 -->|"external<br/>potential"| QM
-    ML --- C2
-    C2 --- MM
-    MM -->|"+="| F
-    QM -->|"+= on QM<br/>and MM atoms"| F
-    ML -->|"+="| F
+    E[("Evaluation slot<br/>energy, per-provider energies,<br/>force array")]
+    S --> P1 & P2 & P3
+    P1 -->|"+= w·F"| E
+    P2 -->|"+= w·F on QM atoms<br/>and embedding charges"| E
+    P3 -->|"+= w·F"| E
 ```
 
-Each region computes its own energy and forces. A coupling decides what extra
-input a region receives from its neighbour (for electrostatic embedding: the
-MM charges) and which terms are left out elsewhere so nothing is counted twice.
-All contributions are added into one force buffer.
+## 1. Regions and couplings as providers
 
-The code sketches below are illustrations, simplified to show one idea; they
-are not proposed code.
+The coupling schemes, written as providers:
 
-## Coupling schemes (Q3)
-
-Q3 is an open question: which schemes are needed first, and which can come
-later. The main possibilities, as they would look in the code:
-
-### Mechanical embedding
-
-The QM or ML model computes its region in vacuum. QM–MM electrostatics and van
-der Waals interactions are ordinary MM terms with the QM atoms' MM charges.
+| Scheme | Provider for the inner region | Replaced MM terms | Request carries |
+|--------|------------------------------|-------------------|-----------------|
+| Mechanical embedding | QM/ML on the region, in vacuum | bonded terms inside the region; intra-region nonbonded | its atoms only |
+| **Electrostatic embedding (decided)** | QM on the region + link atoms | the above, plus region–environment electrostatics | its atoms + embedding charges (page 3) |
+| Polarizable embedding | QM + polarizable MM | as electrostatic | plus induced dipoles; an iteration (page 4) |
 
 ```cpp
-struct Region {
-    std::string          name;
-    std::vector<int>     atoms;     // indices into the State arrays
-    std::unique_ptr<Model> model;   // MM, QM or ML behind one interface
-};
-
-void step_forces(const State& s, std::vector<Region>& regions, Forces& f) {
-    f.zero();
-    for (auto& r : regions)
-        r.model->accumulate_forces(s, r.atoms, f);   // vacuum energy, +=
-    // QM–MM and ML–MM pairs are part of the MM nonbonded list:
-    mm_nonbonded.accumulate_forces(s, cross_region_pairs, f);
-}
+// Electrostatic embedding of an active site, as page 13's provider uses.
+const TermMask replaced = TermMask::bonded_within(site)
+                        | TermMask::nonbonded_within(site)
+                        | TermMask::electrostatics_between(site, everything_else);
+h.providers.push_back({mm_kernels(), all, TermMask::except(replaced), Weight::constant(1), "mm"});
+h.providers.push_back({qm_plugin("dftb"), site, replaced, Weight::constant(1), "qm"});
+// Van der Waals between the site and its environment stays in the MM provider.
 ```
 
-**Benefits**
+This replaces the earlier `Region` / coupling-edge objects. Nothing is lost:
+- the region graph is the list of providers with their selections;
+- each edge is a term mask plus what the request carries.
 
-- Simplest data flow: every model sees only its own atoms.
-- Works with any QM or ML model, including ML potentials trained in vacuum.
-- No new interface beyond "coordinates in, energy and forces out".
+The index lists the guidelines asked for are the selections and the
+embedding list, precomputed at setup (section 5).
 
-**Limitations**
+### Suggested choice: express every coupling as providers with term masks
 
-- The QM electrons are not polarized by the environment, which is poor for
-  reactions in enzymes or charged active sites.
-- The QM atoms need MM charges, which may not suit the chemistry being
-  studied (charges change as bonds break).
+**Why:** it is the same structure page 13 uses for alchemical changes. One
+mechanism covers composite systems, MM → QM/MM transformations and
+subtractive layers (section 2). There is no separate region-graph type to
+keep consistent with the Hamiltonian.
 
-### Electrostatic embedding
+## 2. Additive and subtractive composition
 
-The MM charges enter the QM Hamiltonian (or the ML model's input) as an
-external potential. The QM calculation then returns forces on the MM atoms as
-well as on its own atoms.
+**Decided (Q3):** additive composition, with the flexibility to implement
+ONIOM. With weighted providers, the flexibility costs nothing: subtractive
+composition is just a provider with weight −1.
 
 ```cpp
-struct EmbeddingInput {                // built by the coupling each step
-    std::vector<int>    mm_atoms;      // MM atoms within the embedding range
-    std::vector<double> mm_charge;     // their charges (e)
-    std::vector<double> x, y, z;       // their positions (Å)
-};
-
-void QmMmCoupling::accumulate_forces(const State& s, Forces& f) {
-    EmbeddingInput in = gather_mm_charges(s, qm_region, cutoff);
-    // QM sees the MM charges; it returns forces on QM atoms AND on in.mm_atoms
-    qm->accumulate_forces(s, qm_region.atoms, in, f);
-    // the MM nonbonded list must skip QM–MM Coulomb pairs (already in QM)
-    mm_nonbonded.exclude_coulomb(qm_region.atoms);
-}
+// Additive (decided default): E = E_MM(outer, masked) + E_QM(inner, embedded)
+// Subtractive (ONIOM):        E = E_low(real) + E_high(model) - E_low(model)
+h.providers.push_back({mm_kernels(),    all,   TermMask::all(), Weight::constant(+1), "mm"});
+h.providers.push_back({qm_plugin("hf"), model, TermMask::none(), Weight::constant(+1), "qm"});
+h.providers.push_back({mm_kernels(),    model, TermMask::none(), Weight::constant(-1), "mm"});
 ```
 
 **Benefits**
-
-- The standard for QM/MM in biomolecules; sander's QM/MM works this way.
-- The QM region responds to its environment (polarization, field effects).
+- ONIOM needs no special code path: the same providers, weights and force
+  accumulation.
+- Mixed schemes (an ONIOM layer inside an additive QM/MM system) are lists of
+  providers too.
 
 **Limitations**
+- Electrostatic embedding inside ONIOM layers, and link-atom projection of
+  the three gradients, need care. That is a property of ONIOM, not of this
+  structure.
 
-- More data crosses the interface each step (charges and positions of nearby
-  MM atoms), and forces come back on atoms the QM code does not own.
-- The MM side must leave out exactly the interactions the QM side includes;
-  getting this wrong double counts.
-- Most ML potentials cannot take external charges; only some models are built
-  for it.
-- With PME, the question of long-range embedding follows (page 8).
+**Performance**
+- The low-level calculation on the model system is an extra MM evaluation of
+  a few atoms: negligible next to the high-level one.
 
-### Polarizable embedding
+### Suggested choice: weights that may be negative; ONIOM as three providers
 
-The MM region carries induced dipoles (or other polarizable sites) that respond
-to the QM density, and the QM density responds to them. The two are iterated
-to self-consistency inside one step.
+**Why:** it keeps the decided additive default and makes ONIOM a matter of
+input, which is the flexibility Q3 asked for.
+
+## 3. Force composition
+
+**The decision:** several providers produce forces for the same particles.
+Who writes into which array, with `=` or `+=`, and in what order?
+
+### Option A: each provider writes its own buffer; the engine sums them
 
 ```cpp
-void PolarizableCoupling::accumulate_forces(const State& s, Forces& f) {
-    std::vector<double> mu(3 * mm_sites.size(), 0.0);  // induced dipoles
-    for (int it = 0; it < max_iter; ++it) {
-        Field e_qm = qm->field_at(mm_sites, s);         // QM field on MM sites
-        auto mu_new = mm_pol.induce(e_qm, s);           // MM dipoles respond
-        qm->set_external_multipoles(mm_sites, mu_new);  // QM sees them
-        if (converged(mu, mu_new)) break;
-        mu = std::move(mu_new);
-    }
-    qm->accumulate_forces(s, f);
-    mm_pol.accumulate_forces(s, mu, f);
-}
+std::vector<std::vector<double>> per_provider(h.providers.size(),
+                                              std::vector<double>(3 * n, 0.0));
+for (std::size_t p = 0; p < h.providers.size(); ++p)
+    h.providers[p].evaluate(top, state, per_provider[p]);         // writes with =
+sum_weighted(per_provider, weights(h, state.lambda), eval.force);
 ```
 
 **Benefits**
-
-- Most physical: both sides respond to each other.
-- Fits polarizable force fields (for example AMOEBA-style models) as the MM
-  region.
+- Each provider's forces are kept separately, which helps debugging and
+  per-provider analysis.
 
 **Limitations**
+- A full-size force array per provider, mostly zeros for a small QM region.
 
-- An iteration between two models inside each step: the QM code must accept
-  multipoles and report fields, which few plugins offer.
-- Expensive, and convergence and energy conservation need care.
-- Requires a polarizable MM force field, which is a project in itself.
+**Performance**
+- One extra pass over 3n numbers per provider per step, and memory per
+  provider. For many providers or large systems that is a real cost on a GPU.
 
-### Additive vs subtractive composition
-
-This choice is independent of the embedding. The sketch shows a subtractive
-(ONIOM-style) composition expressed as weighted terms.
+### Option B: every provider adds its weighted forces into the slot's one buffer
 
 ```cpp
-// Additive: each region once, plus an explicit coupling term.
-h.add(mm_model, region_outer,  Weight::constant(1.0));
-h.add(qm_model, region_inner,  Weight::constant(1.0));
-h.add(qm_mm_coupling, {region_inner, region_outer});
-
-// Subtractive (ONIOM): whole system at low level, correct the inner part.
-h.add(mm_model, region_all,    Weight::constant( 1.0));
-h.add(qm_model, region_inner,  Weight::constant( 1.0));
-h.add(mm_model, region_inner,  Weight::constant(-1.0));  // remove double count
+eval.zero();                                                   // the ONLY "="
+for (const auto& use : h.providers)                            // input order
+    use.provider->accumulate(top, state, use.weight(state.lambda), eval);   // += w·F
+spread_virtual_site_forces(top.virtual_sites, eval.force);     // page 13, once
 ```
 
-**Benefits of additive**
+The rule is written once: an evaluation slot is zeroed at the start of an
+evaluation, and every provider only ever adds, already multiplied by its
+weight. A provider on another task (a QM plugin) returns its forces on its
+own particles. The MM task's root adds them in the same input order.
 
-- Each atom's interactions are computed once; no wasted MM work.
-- The usual form for QM/MM with electrostatic embedding.
+**Benefits**
+- One force array per evaluation slot (page 13 already has two slots).
+- The accumulation semantics the guidelines asked for are one rule for the
+  whole engine: zero once, then `+=`.
+- A fixed order of addition makes results reproducible for a given task
+  layout (page 9).
 
-**Limitations of additive**
+**Limitations**
+- Per-provider forces are not kept. Per-provider *energies* are kept (TI,
+  FEP and MBAR need them), and a debug option can enable option A.
 
-- The coupling term must be written for each pair of models.
+**Performance**
+- No extra arrays and no summing pass. Small providers touch only their own
+  particles' forces.
 
-**Benefits of subtractive**
+### Suggested choice: option B, with option A as a debug mode
 
-- Needs no special coupling code: only regions with weights +1 and −1.
-- Extends naturally to three layers (QM in ML in MM).
-- The same weighted-region machinery serves alchemical runs (page 1).
+**Why:** it is the fastest and the simplest rule to state. The only reason
+for per-provider force buffers is debugging, which a build or run option can
+serve.
 
-**Limitations of subtractive**
+## 4. Placement on devices
 
-- The inner region is computed twice at the low level.
-- The low-level model must be able to describe the inner region (MM
-  parameters for a reacting group may not exist).
-- Electrostatic embedding inside ONIOM needs extra care to avoid double
-  counting.
+**Decided (Q5):** if everything can run on the GPU, everything runs on the
+GPU. What runs on the CPU is what can't run on the GPU, or what the input
+says to run there.
 
-## Regions on different devices (Q5)
+Placement is therefore a property of each provider use, set by the input with
+a default of "GPU if the provider supports it" (a capability, page 2):
 
-Q5 is open: may two regions run on different devices at the same time, and
-who decides? The main possibilities:
-
-### One device per run, regions in sequence
-
-```cpp
-for (auto& r : regions) r.model->accumulate_forces(s, r.atoms, f);  // one after another
+```json
+{ "method": "qm", "plugin": "orca", "selection": "site", "device": "cpu", "task": "qm" }
 ```
 
-- **Benefits**: simple; no synchronization between devices; results do not
-  depend on timing.
-- **Limitations**: a slow QM region on the CPU leaves the GPU idle; the time
-  per step is the sum of all regions.
+**Benefits**
+- No placement logic to invent; the decision is followed literally.
 
-### Regions on different devices, overlapped by a scheduler
+**Limitations**
+- A CPU provider in a GPU run needs the coordinates downloaded and its forces
+  uploaded every step.
 
-```cpp
-// The scheduler (§0 layer 6) knows each region's device at setup.
-auto mm_done = gpu_stream.launch([&]{ mm.accumulate_forces(s, f_gpu); });
-auto qm_done = cpu_pool.submit ([&]{ qm.accumulate_forces(s, f_cpu); });
-mm_done.wait();
-qm_done.wait();
-f_gpu += copy_to_device(f_cpu);   // one reduction point per step
-```
+**Performance**
+- The GPU state stays on the device. Only the CPU provider's particles move
+  each step, and a QM provider on its own task (page 13) overlaps with the GPU
+  MM work, so its transfer cost hides behind the QM calculation.
 
-- **Benefits**: the step costs roughly the slowest region, not the sum;
-  QM codes that run only on the CPU and ML models that run only on the GPU
-  can coexist.
-- **Limitations**: each region needs its own force buffer (or a defined
-  reduction order); copies between host and device each step; the order of
-  the final sum must be fixed if runs are to be reproducible (page 9).
+### Suggested choice: per-provider device in the input, default from the capability
 
-### Who decides placement
+**Why:** it is the decision as stated, made concrete in the one place
+(the provider use) that already holds a provider's other settings.
 
-- **The input** names a device per region: explicit and predictable, but users
-  must know their hardware.
-- **The engine** decides from what each model reports it can run on: easier
-  for users, but harder to predict and to test.
-- With MPI, the same question appears as rank groups per provider (Q27,
-  [page 5](05-mpi-rank-groups.md)).
+## 5. What fixed regions buy
 
-## Regions that change during a run (Q6)
-
-In **adaptive QM/MM**, atoms (typically water molecules) move into and out of
-the QM region during a run. Energies must stay smooth as an atom crosses, which
-adaptive methods do by blending, so an atom can be partly in both regions for a
-while.
-
-### Q6-A: regions fixed at setup
+**Decided (Q6):** regions are fixed at setup for the whole run. Everything
+derived from them can be computed once:
+- term masks;
+- per-particle region indices for per-provider energy accumulation;
+- the lists of bonded terms each provider owns;
+- link-atom definitions.
 
 ```cpp
-struct Region {
-    const std::vector<int> atoms;    // set once at setup, never changed
+struct ProviderSetup {                 // built once at setup, read-only afterwards
+    std::vector<std::int32_t> bond_terms, angle_terms, dihedral_terms;   // owned terms
+    std::vector<std::uint8_t> particle_flag;      // in this provider's selection?
+    std::vector<LinkAtom>     links;              // engine-placed (Q21)
 };
 ```
 
-**Benefits**
-
-- Simplest: index lists, neighbor-list exclusions and GPU buffers are sized
-  once.
-- Plugins can allocate everything in their setup call.
-
-**Limitations**
-
-- No adaptive QM/MM, and adding it later may mean reworking every structure
-  that assumed fixed membership.
-
-### Q6-B: regions can change from the first release
-
-```cpp
-struct Region {
-    std::vector<int>    atoms;       // rebuilt when membership changes
-    std::vector<double> blend;       // 0..1 per atom, for smooth crossing
-    int                 version = 0; // bumped on change; providers re-setup
-};
-
-if (adaptive.update(s, qm_region)) {   // atoms entered or left
-    qm_region.version++;
-    qm->reinit_fragment(qm_region);    // plugin must accept a new atom set
-    mm_nonbonded.rebuild_exclusions();
-}
-```
-
-**Benefits**
-
-- Supports solvent entering a reactive site, proton transfer through water,
-  and similar problems.
-- Data structures are built for change from the start.
-
-**Limitations**
-
-- Every provider, plugins included, must accept a new atom count during a
-  run; GPU buffers must grow or be sized for the maximum.
-- Exclusions and link atoms must be rebuilt; blending adds terms to every
-  force calculation.
-- More to build and test before the first release.
-
-### Q6-C: fixed first, designed for change
-
-```cpp
-struct Region {
-    std::vector<int> atoms;          // fixed in release 1
-    int version = 0;                 // field present, always 0 for now
-};
-// Providers receive the region through a call that could be repeated later:
-qm->init_fragment(qm_region);        // release 1 calls it once
-```
-
-**Benefits**
-
-- The first release stays simple; the interfaces already allow a later
-  re-setup call.
-
-**Limitations**
-
-- "Designed for" is a promise that is only tested when the feature arrives;
-  some assumptions will slip in unnoticed.
-- Plugins written for release 1 may not handle a repeated setup call.
+**Performance**
+- No membership tests in inner loops. Each kernel iterates over the term
+  list it owns, built once.
+- The embedding list still changes as atoms move (page 3), but it is rebuilt
+  with the neighbor list, not every step.
 
 ## What else it affects
 
-- [Topology, replicas and sampling methods](01-topology-replicas-sampling.md):
-  alchemical regions A and B are weighted regions in the same graph.
-- [Several QM regions and polarizable force fields](04-multiple-qm-regions.md):
-  how embedded regions polarize each other (Q4); the engine places link atoms (Q21, decided).
-- [MPI rank groups](05-mpi-rank-groups.md): placement on ranks as well as devices
-  (Q27).
-- [Long-range electrostatics](08-long-range-electrostatics.md): electrostatic
-  embedding under PME (Q11).
-- [Numerical precision and determinism](09-precision-and-determinism.md):
-  precision per region (Q9) and the order of the final force sum (Q8).
-- [Scope and roadmap](12-scope-and-roadmap.md): which schemes the first
-  phases need (Q17).
-
-## The survey questions
-
-- **Q3** Which coupling schemes must the first releases support, and which can
-  come later?
-- **Q5** Should two regions be able to run on different devices (for example
-  QM on CPU and MM on GPU) at the same time? If yes, what should decide where
-  each region runs?
-- **Q6** Do regions need to change during a run: fixed at setup, changeable
-  from the first release, or fixed first with data structures designed for
-  change?
+- [Page 13](13-input-file-format.md): providers, term masks, weights, tasks;
+  virtual-site force spreading.
+- [Page 2](02-plugin-interface.md): requests carry embedding charges; device
+  support is a capability.
+- [Page 3](03-neighbor-lists.md): the embedding list.
+- [Page 4](04-multiple-qm-regions.md): polarizable embedding and several QM
+  regions.
+- [Page 8](08-long-range-electrostatics.md): long-range electrostatics with
+  QM and ML providers.
+- [Page 9](09-precision-and-determinism.md): the fixed order of accumulation.

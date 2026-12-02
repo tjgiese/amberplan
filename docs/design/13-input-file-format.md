@@ -82,7 +82,7 @@ parts can systems share?
 | Part | Holds | Changes during the run? | Shared between systems? |
 |------|-------|------------------------|-------------------------|
 | **Topology** | every particle (real atoms and virtual sites), charges, types, bonded terms, MM parameters, exclusions, molecules, named selections ("ligand", "QM water") | no | yes, when the particles are the same |
-| **Hamiltonian** | the force providers: which method (MM kernels, a QM plugin, an ML plugin) acts on which selection, which MM terms each one replaces, its λ weight, the QM/MM coupling (embedding, link atoms) | no (adaptive QM/MM aside) | yes, when the energy model is the same |
+| **Hamiltonian** | the force providers: which method (MM kernels, a QM plugin, an ML plugin) acts on which selection, which MM terms each one replaces, its λ weight, the QM/MM coupling (embedding, link atoms) | no (regions are fixed at setup, Q6) | yes, when the energy model is the same |
 | **State** | coordinates, velocities, box, λ, temperature, evaluation slots | yes | never |
 
 ```cpp

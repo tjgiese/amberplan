@@ -80,8 +80,8 @@ Q8, Q9 and Q13 in `ARCHITECTURE.md`):
   refreshed only when needed: for output, for a CPU-only force provider, or
   for a checkpoint.
 - **The topology is read once.** Rank 0 reads the input and sends it to the
-  other ranks. During the run it changes only through declared events, for
-  example a QM region that changes (adaptive QM/MM).
+  other ranks. It does not change during the run: regions are fixed at setup
+  (Q6, decided).
 - **High performance is a requirement.** Where convenience and speed conflict
   in the inner loops, speed wins. Outside the inner loops (setup, I/O,
   orchestration), clarity wins.
