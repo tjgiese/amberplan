@@ -1,49 +1,49 @@
 # 4. Several QM regions and polarizable force fields
 
-Survey question: **Q4** (how embedded regions polarize each other). Decided:
-**Q21** (the engine places link atoms). Builds on the decided **Q3** (electrostatic embedding,
-additive, ONIOM possible) and **Q11** (long-range electrostatics), on
-[page 7](07-regions-and-coupling.md) and [page 8](08-long-range-electrostatics.md).
+> **Draft (2026-12-02), new page format.** Builds on
+> [page 2](02-plugin-interface.md) (fragments, requests, tasks, capabilities)
+> and [page 13](13-input-file-format.md) (Hamiltonians and tasks). Decided
+> background: electrostatic embedding, additive, ONIOM possible (Q3); the
+> surface-charge layer and composite Ewald for long range (Q11); the engine
+> places link atoms (Q21).
 
-## The concern, in the operator's words
+Each option has **Benefits**, **Limitations** and **Performance** lists, and
+the page ends with a **suggested choice** for discussion. Code samples are
+illustrations in modern C++ (C++20), not proposed code.
 
-> When doing electrostatic embedding, the QM region solves for the electronic
-> configuration in the presence of an external electrostatic potential. In a
-> traditional QM/MM calculation, it computes the self-interaction of the QM
-> region and the interaction with the external potential represented by MM
-> point charges. It returns the energy, the force of the QM atoms, and the
-> forces of the nearby explicit point charges. Different methods could be
-> implemented for the long-range contribution to the external potential. One
-> way to do it is to have the main program calculate a surrounding surface
-> layer of point charges that are chosen to represent the potential from the
-> distant (and periodic) potential. Another way to do it is via the composite
-> Ewald method, which acts like a normal QM/MM electrostatic embedding scheme,
-> but it also provides an FFT grid of "ambient potentials" that can look up
-> the value of the external potential at any point in space by using cardinal
-> B-spline interpolation. If the QM region was an ab initio method, one would
-> incorporate the long-range electrostatic potential by integrating it on a
-> molecular quadrature grid, like a DFT calculation, but unlike a DFT
-> calculation, it contributes a static perturbation to the core Hamiltonian
-> matrix. Furthermore, when calculating the forces, the QM method must
-> evaluate the QM charge density on a new grid using cardinal B-splines. The
-> composite Ewald method can transform that FFT grid of QM charge density into
-> force corrections applied to the MM atoms.
->
-> I'd say the real question here is: what to do if there are multiple QM
-> regions? What to do if there's a polarizable force field? One option is to
-> polarize each QM region by a fixed-charge analogue of the other QM (or
-> polarizable MM) fragments. Other strategies would require the QM regions to
-> explicitly interact with each other via "exact" atomic orbital integrals
-> (which isn't entirely clear when one QM method is ab initio and the other is
-> semiempirical). Another idea is to have an interface to the QM regions that
-> literally returns the Fock/Hamiltonian and overlap matrices when given a
-> density matrix, so that a separate plugin can run a single SCF procedure in
-> which the various QM regions correspond to block diagonals of a "super
-> matrix" for the entire system. There are other possibilities as well. And
-> maybe there are very different strategies that people might be interested
-> in, like ONIOM.
+## Introduction
 
-## The settled part: one QM region in electrostatic embedding
+In electrostatic embedding the QM region solves for its electrons in the
+potential of everything outside it. It computes its own energy and its
+interaction with that external potential, and it returns the energy, the
+forces on its atoms, and the forces on the nearby MM point charges. The
+long-range, periodic part of the potential can reach it in two ways (Q11):
+- a surface layer of point charges that the engine computes to reproduce the
+  distant potential;
+- composite Ewald, where the engine also provides an FFT grid of "ambient
+  potential" and the QM code returns its density on a grid.
+
+Page 2's request already carries these.
+
+For one QM region in a fixed-charge force field, one QM calculation per step
+is self-consistent. The real questions are what to do with **several QM
+regions**, or with a **polarizable force field**. In both cases the pieces
+polarize each other. The candidates the operator has raised:
+- polarize each QM region by a fixed-charge analogue of the others;
+- let the regions interact through exact atomic-orbital integrals (unclear
+  when one region is *ab initio* and the other semiempirical);
+- an interface that returns the Fock and overlap matrices for a given density,
+  so one coordinator runs a single SCF in which each region is a diagonal
+  block of a "super matrix";
+- subtractive layers (ONIOM).
+
+On top of the physics, the choice decides what a QM plugin must offer, and
+whether several QM regions can run at the same time on their own rank tasks
+(page 13). Mutual polarization also interacts with the evaluation slots of
+page 2: an outer loop that converges several regions must do so inside each
+slot.
+
+## The settled part: one QM region in electrostatic embedding (decided)
 
 **Electrostatic embedding** (decided, Q3) means the QM code solves for its
 electrons in the electrostatic potential of everything outside it. For one QM
@@ -79,18 +79,16 @@ in two ways, both decided for support (Q11):
     density on a grid, so it is a deeper interface than point charges.
 
 ```cpp
-// One QM region (illustration only, not proposed code).
-QmInput in;
-in.atoms   = region.coords(state);                  // QM atoms + link atoms
-in.charges = nearby_mm_charges(state, region);      // explicit point charges
+// One QM region, as page 2's request (built by the engine on the MM task).
+EvalRequest req = make_request(system, fragment, slot);   // QM atoms + link atoms
+req.embed = nearby_mm_charges(system, fragment);          // explicit point charges (page 3)
 if (run.long_range == LongRange::SurfaceCharges)
-    in.charges.append(surface_layer(state, region)); // engine-computed layer
+    append(req.embed, surface_layer(system, fragment));   // engine-computed layer
 else if (run.long_range == LongRange::CompositeEwald)
-    in.ambient = ewald.ambient_potential_grid();    // FFT grid, B-spline lookup
-
-QmResult r = qm.eval(in);                           // energy, QM forces, MM-charge forces
+    req.ambient_grid = ewald.ambient_potential_view();    // FFT grid, B-spline lookup
+qm.eval(req, result);                                     // energy, QM forces, embedding forces
 if (run.long_range == LongRange::CompositeEwald)
-    ewald.add_mm_forces_from_density(r.density_grid, state.f);  // += on MM atoms
+    ewald.add_mm_forces_from_density(result.density_grid, eval.force);   // += on MM atoms
 ```
 
 With **one** QM region in **fixed-charge** MM, nothing more is needed: the MM
@@ -134,10 +132,7 @@ the loop until everything agrees.
 
 ## The options
 
-The code on this page is illustration, simplified to show one idea each. It
-is not proposed code.
-
-### Q4-A: each region sees the others as fixed charges, iterated
+### Option A: each region sees the others as fixed charges, iterated
 
 Each QM region is polarized by a **fixed-charge analogue** of the other
 regions: atomic point charges fitted to each other QM region's density (for
@@ -185,7 +180,17 @@ for (int it = 0; it < max_outer; ++it) {
   include the response of the charge model, or the scheme must be written so
   that this term vanishes. An unconverged outer loop gives energy drift.
 
-### Q4-B: regions interact through exact integrals
+**Performance**
+
+- Each outer iteration is a full SCF per region, so the cost is several QM
+  calculations per region per step, reduced by extrapolating the charges from
+  earlier steps.
+- Within a pass the regions are independent: with each region on its own rank
+  task (page 13), they run at the same time, and an outer iteration costs as
+  much as the slowest region.
+- Only charges (and dipoles) move between tasks, a few numbers per atom.
+
+### Option B: regions interact through exact integrals
 
 The regions' densities interact directly, through two-electron integrals
 between the atomic orbitals of one region and the other's, not through fitted
@@ -222,7 +227,14 @@ double e_coupling = coulomb_between(regions[0].basis, regions[0].P,
   plugins closely to each other.
 - Still an outer loop over regions.
 
-### Q4-C: one SCF over a "super matrix"
+**Performance**
+
+- Cross-region integrals cost far more than point-charge interactions, and
+  basis sets and density matrices must move between regions each outer
+  iteration: large messages when the regions are on different tasks.
+- Still an outer loop of full SCFs.
+
+### Option C: one SCF over a "super matrix"
 
 Each QM plugin offers a lower-level service: **given a density matrix, return
 its Fock (Hamiltonian) and overlap matrices**. A separate coordinator plugin
@@ -262,9 +274,19 @@ for (auto& k : regions) k.plugin.gradient(P.block(k), state.f);  // forces at th
 - Many external QM packages do not expose "build the Fock matrix for this
   density" as a callable function.
 - The coupling between blocks of different methods still needs a definition
-  (the same open point as Q4-B, moved into `add_interregion_coupling`).
+  (the same open point as option B, moved into `add_interregion_coupling`).
 
-### Q4-D: subtractive layers (ONIOM)
+**Performance**
+
+- One SCF loop instead of an outer loop around several, which usually means
+  fewer Fock builds in total.
+- Every SCF iteration gathers each region's Fock and overlap blocks to the
+  coordinator: matrices growing with the square of each basis, every
+  iteration. Across tasks or nodes, that communication can dominate.
+- The regions can't run independently; they move in lockstep with the
+  coordinator.
+
+### Option D: subtractive layers (ONIOM)
 
 ONIOM computes the whole system at a low level and corrects a model region at
 a high level: E = E<sub>high</sub>(model) + E<sub>low</sub>(real) −
@@ -292,16 +314,21 @@ double E = high.energy(model_system)
   care (how the layers see each other's charges).
 - Fits nested layers better than several separate regions side by side.
 
-### Q4-E: several strategies, chosen per run
+**Performance**
+
+- Three independent calculations per step, which can run at the same time
+  on separate tasks; the low-level model calculation is usually cheap.
+
+### Option E: several strategies, chosen per run
 
 The interface could offer layers of capability, reported through the
 capability query ([page 2](02-plugin-interface.md), Q18):
 
 - **Required:** point charges (and dipoles) in; energy, forces and fitted
-  charges out. Enough for one region, for Q4-A and for Q4-D.
+  charges out. Enough for one region, for option A and for option D.
 - **Optional:** the ambient-potential grid in and the density grid out
   (composite Ewald).
-- **Optional:** Fock and overlap for a given density (Q4-C).
+- **Optional:** Fock and overlap for a given density (option C).
 
 **Benefits**: every plugin works at the required level; plugins that can do
 more get the better schemes.
@@ -309,6 +336,29 @@ more get the better schemes.
 **Limitations**: more code paths to test; results depend on which level each
 plugin supports, so mixing plugins needs clear rules about which scheme a run
 uses.
+
+**Performance**
+
+- Each run pays only for the scheme it uses; the capability report decides
+  at setup, so nothing is checked per step.
+
+### Suggested choice: option E, built in the order A and D first, C later as an optional capability
+
+**Why:**
+- **The required tier (option A, and ONIOM as option D) works with every
+  external QM package** that accepts point charges and returns fitted
+  charges. It also runs several regions at the same time on separate rank
+  tasks, which fits page 13's process mapping.
+- **Option C (one SCF over a super matrix) is the physically better scheme**
+  for strongly coupled regions. It needs a Fock-for-density service that few
+  external packages offer, so it belongs as an optional capability, first for
+  QM codes we control (for example the engine's own semiempirical methods).
+- **Option B (exact integrals) is left out for now.** Its meaning across
+  *ab initio* and semiempirical methods is the open problem, and option C can
+  absorb a defined coupling later.
+
+The outer loop of option A runs inside one evaluation slot (page 2): a trial
+evaluation converges its own charges and commits them only if accepted.
 
 ## Link atoms (Q21, decided)
 
@@ -329,16 +379,8 @@ their nearest periodic positions.
 - [Page 2](02-plugin-interface.md), **Q18**: which of the capability layers a
   plugin offers; **Q29** (decided): how matrices, grids and charge lists
   cross the boundary.
-- [Page 5](05-mpi-rank-groups.md), **Q27**: Q4-A lets regions run at the same
-  time on separate rank groups; Q4-C needs the coordinator to gather every
-  region's block each SCF iteration.
+- [Page 5](05-mpi-rank-groups.md) and [page 13](13-input-file-format.md):
+  option A lets regions run at the same time on separate rank tasks; option C
+  needs the coordinator to gather every region's block each SCF iteration.
 - [Page 3](03-neighbor-lists.md): which MM charges count as "nearby" uses the
   engine's neighbor list.
-
-## The survey questions
-
-- **Q4** When there are several QM regions, or a polarizable force field, how
-  should the regions polarize each other: fixed-charge analogues iterated to
-  self-consistency, exact integrals between regions, a single SCF over a
-  super matrix, subtractive layers (ONIOM), or several of these chosen per
-  run?
