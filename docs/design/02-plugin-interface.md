@@ -1,498 +1,558 @@
-# 2. Plugin interface: lifecycle, fragments, capabilities
+# 2. Plugins: the interface, fragments, and MPI
 
-Survey questions: **Q18** (capability query). Related: **Q26** (energy-only
-and per-region energies, on [page 1](01-topology-replicas-sampling.md)).
-Decided: **Q29** (containers across the plugin boundary, 2026-12-01).
+> **Draft (2026-12-02), new page format.** Rewritten to build on
+> [page 0 (data structures)](00-data-structures.md) and
+> [page 13 (multiple systems, QM/MM, input)](13-input-file-format.md).
 
-## The concern, in the operator's words
+This page asks how QM and ML codes plug into the engine, and how that fits
+the data structures, the MPI broadcast and the multi-system runs of pages 0
+and 13.
 
-How the engine and a plugin should exchange data, and why plugins exist at
-all:
+1. [How data crosses the boundary](#1-how-data-crosses-the-boundary-decided) (decided)
+2. [Plugin instances and fragments in a run with several systems](#2-plugin-instances-and-fragments)
+3. [Plugins and MPI: what is broadcast, what is created](#3-plugins-and-mpi-what-is-broadcast-what-is-created)
+4. [A step with a QM task](#4-a-step-with-a-qm-task)
+5. [Trial evaluations and the plugin's own state](#5-trial-evaluations-and-the-plugins-own-state)
+6. [How a plugin reports what it supports](#6-how-a-plugin-reports-what-it-supports)
 
-> Should the functions accept C++ containers, like `std::vector`, or, if the
-> function doesn't create or destroy memory, write the function with C-style
-> arguments (integer array size and raw pointer to the data)? How do
-> "plug-ins" work? For example, we might want to write some GPL QM software
-> that can be distributed separately and "inserted" into the proprietary
-> package.
+Each option has **Benefits**, **Limitations** and **Performance** lists, and
+each decision ends with a **suggested choice** for discussion. Code samples
+are modern C++ (C++20) on both sides. Data is held in standard containers.
+Raw pointers appear only in the plain-C interface between engine and plugin
+(and at MPI). `new` never appears.
 
-> Does the plugin need to be compiled using shared data structures, then? I
-> want the plugins to be GPL or any license, but the main program is
-> proprietary.
+## Introduction
 
-The Gemini session summary turned this into a rule ("Never expose C++
-standard library containers (`std::vector`, `std::string`), exceptions,
-templates, or vtables across shared-library plugin boundaries"). On
-2026-12-01 the operator questioned that rule:
+The engine is proprietary. QM and ML codes should be distributable
+separately, under any licence (GPL included), and "inserted" into the engine
+at run time. That makes them **plugins**: separately compiled shared
+libraries (`libdftb.so`, `libmace.so`) that the engine loads while it runs.
+The engine and a plugin may be built by different people, with different
+compilers, against different library stacks (a pinned libtorch, a vendor QM
+library), so they can only talk through a plain C interface.
 
-> Perhaps that guideline was premature or misinterpreted. Should the
-> interfaces avoid the standard library containers? Or no? What is the best
-> way to write the interface? The containers allow for better memory
-> management and nested lists, and I think it would adhere more closely to the
-> nonbond list interface that LAMMPS uses.
+Earlier discussion settled that interface and proposed one plugin instance
+per plugin type, holding the heavy model state, with many **fragments**
+registered into it: a QM code serving two active sites, or one ML model
+serving a hundred small molecules, loaded once. Pages 0 and 13 have since
+added three things the plugin design has to fit:
 
-The answer is now decided: see [How data crosses the
-boundary](#how-data-crosses-the-boundary-decided) below.
+- **Several systems per rank** (page 13): many λ windows on one GPU node.
+  Each system's Hamiltonian may use the same QM or ML plugin.
+- **The MPI broadcast** (page 0): rank 0 reads the input and sends plain data
+  to the other ranks. A plugin instance is not plain data: it holds a loaded
+  model, GPU memory, and possibly its own MPI processes.
+- **Tasks** (page 13): a QM provider may run on its own ranks (30 ranks for
+  QM, 2 for MM in one group). The QM code then needs the coordinates on ranks
+  that don't integrate them, and its forces must get back to ranks that do.
 
-## The problem in plain words
-
-A **plugin** is a separately compiled shared library (`libqm.so`,
-`libmace.so`) that the engine loads while it runs. It computes energies and
-forces for some atoms: a QM code for the active site, an ML potential for a
-ligand. The engine and the plugin may be built by different people, with
-different compilers, under different licences. They can only talk through a
-plain C interface: functions, C structs, numbers and raw pointers. That is the
-**ABI** (application binary interface): what the two compiled pieces agree on
-at the level of bytes.
-
-Three things have to be settled for that interface.
-
-- **Lifecycle.** In what order the engine calls the plugin: load the library,
-  create an instance, tell it which atoms it owns, evaluate every step,
-  destroy it at the end.
-- **Fragments.** One plugin may serve several groups of atoms. A QM code may
-  treat two separate active sites; an ML model may cover a hundred small
-  molecules. Each such group is a **fragment**. Loading the model once and
-  registering many fragments avoids loading a 500 MB ML model a hundred times.
-- **Capabilities.** Not every plugin can do everything. Some cannot compute
-  the **virial** (the tensor a virial-based barostat needs for pressure
-  control); some cannot handle a periodic box; some can evaluate many
-  fragments in one batched call. If the engine assumes everything works, a
-  missing feature shows up as a wrong number in the middle of a run. If the
-  plugin reports what it supports right after loading, the engine can refuse
-  an impossible setup at the start, with a clear message.
-
-Q18 asks how that report is shaped. The lifecycle and fragments are described
-here because the report only makes sense inside them.
-
-A proposal from another AI model (Gemini), supplied by the operator, covers
-all three: a handshake after loading that reports capability flags (virial,
-per-fragment energies, periodic cells, batching, neighbor-list needs); one
-plugin instance holding the heavy model state, with an `init_fragment` call per
-fragment returning an integer `frag_id`; and the engine, not the plugin,
-turning atom selections such as `"@1-20,:3"` (Amber mask syntax) into index
-arrays. Its code sketch is kept in
-[examples/gemini-abi-sketch.md](../examples/gemini-abi-sketch.md) as ideas,
-not as a template.
-
-## The picture: one plugin from load to unload
+The answer this page proposes, in one picture:
 
 ```mermaid
 flowchart TB
-    IN["Input file<br/>plugin block,<br/>fragments, masks"] --> PARSE
-    subgraph HOST["Engine"]
-        PARSE["Resolve masks<br/>to atom indices"]
-        CHECK["Check version<br/>and capabilities<br/>against the run"]
-        STEP["MD step loop"]
-        SOA[("SoA arrays<br/>x, y, z, fx, fy, fz")]
+    subgraph R0["Rank 0 at setup"]
+        PLAN["RunPlan<br/>(plugin specs, fragment specs:<br/>library, options, particle indices,<br/>system, task)"]
     end
-    subgraph PLUG["Plugin library (C interface)"]
-        CREATE["create:<br/>load model once"]
-        CAPS["report<br/>capabilities"]
-        FRAG["init_fragment<br/>once per fragment"]
-        EVAL["eval:<br/>all fragments"]
-        DESTROY["destroy"]
+    PLAN -->|"MPI_Bcast (page 0):<br/>specs only, plain data"| EVERY["every rank"]
+    subgraph TASKQ["QM task (ranks 2–31 of a group)"]
+        INST["one plugin instance per<br/>(library, task) per rank<br/>create(task_comm, options)<br/>model loaded once"]
+        F1["fragment: system w0.25, ligand"]
+        F2["fragment: system w0.75, ligand"]
+        INST --- F1 & F2
     end
-    PARSE --> CREATE --> CAPS --> CHECK
-    CHECK -->|"index arrays,<br/>options"| FRAG
-    FRAG --> STEP
-    STEP -->|"pointers into SoA,<br/>box, weights"| EVAL
-    EVAL -->|"forces +=,<br/>energies"| SOA
-    STEP -->|"end of run"| DESTROY
+    EVERY -->|"ranks in the QM task"| INST
+    subgraph TASKM["MM task (ranks 0–1)"]
+        MM["MM kernels,<br/>state, integrator"]
+    end
+    MM -->|"each step: coordinates,<br/>embedding charges"| INST
+    INST -->|"energies, forces on<br/>QM atoms + embedding charges"| MM
 ```
 
-The engine owns the coordinate and force arrays. The plugin owns its model and
-its per-fragment bookkeeping. Every arrow that crosses into the plugin box is a
-C function call with raw pointers and counts.
+Specs are data and are broadcast. Instances are resources and are created on
+every rank that needs them. Fragments from all systems a rank holds go into
+one instance per plugin library and task.
 
-## What the Gemini sketch shows, and what it leaves out
+## 1. How data crosses the boundary (decided)
 
-The sketch shows the create / `init_fragment` / `eval` / destroy lifecycle,
-index arrays resolved by the engine, key/value text options that each plugin
-parses itself, forces accumulated (`+=`) into the engine's arrays, and
-optional functions found by symbol lookup.
-
-Compared with the architecture record it leaves out:
-
-- device (GPU) pointers and the CUDA/HIP stream the plugin should run on;
-- a capability query (this page's question);
-- an error-message query (C++ exceptions cannot cross a C interface, so
-  errors must be codes plus a way to fetch the text);
-- units stated in the header;
-- precision: everything is `double`;
-- atom indices as 32-bit `int`, which caps system size at about 2 billion
-  atoms;
-- weights that change during a run: the sketch fixes each fragment's `weight`
-  at registration, but a λ-weight changes every step (see
-  [page 1](01-topology-replicas-sampling.md));
-- energy-only evaluation and per-region energies in one call (Q26);
-- several replicas' coordinates in one call (Q24);
-- thread safety, and the virial convention under periodic boundaries.
-
-A second sketch adds a capability struct with a bitmask (`EXT_CAP_VIRIAL`,
-`EXT_CAP_NEIGHBOR_LIST`, `EXT_CAP_MPI`, `EXT_CAP_MULTI_FRAG`); its MPI part is
-on [page 5](05-mpi-rank-groups.md).
-
-## How data crosses the boundary (decided)
-
-**Decided (operator, 2026-12-01; [ARCHITECTURE.md §8](../ARCHITECTURE.md#8-plugin-architecture-and-the-licensing-boundary)).**
-Both sides keep their data in C++ containers. Only the thin layer where the
-two compiled pieces meet is plain C. A small header-only C++ wrapper, shipped
-with the interface and compiled into every plugin, turns the C views back into
-containers and spans, so a plugin author writes ordinary C++ and never
-handles the raw pointers.
+**Decided (operator, 2026-12-01, Q29):** both sides keep their data in C++
+containers. Only the thin layer where the two compiled pieces meet is plain
+C. A small header-only C++ wrapper, shipped with the interface and compiled
+into every plugin, turns the C views back into spans and containers. A
+plugin author writes ordinary C++ and never handles the raw pointers.
 
 ```mermaid
 flowchart LR
-    subgraph host["Engine (proprietary build)"]
-        HV["std::vector x, y, z, f<br/>neighbor list (offsets + indices)"]
+    subgraph host["Engine (proprietary)"]
+        HV["std::vector xyz, force<br/>(interleaved, page 0)"]
     end
     subgraph abi["C interface: amber_plugin.h"]
-        C["pointer + count<br/>offsets + indices<br/>error codes"]
+        C["pointer + count,<br/>offsets + indices,<br/>error codes"]
     end
     subgraph plug["Plugin (any compiler, any licence)"]
-        W["amber_plugin.hpp<br/>header-only wrapper:<br/>std::span, std::vector"] --> K["plugin's own C++<br/>(torch, Fortran QM ...)"]
+        W["amber_plugin.hpp:<br/>std::span, std::vector"] --> K["plugin's own C++"]
     end
     HV -->|".data(), .size()"| C --> W
 ```
 
-### Why a `std::vector` cannot simply be passed across
+Why plain C, briefly:
+- A `std::vector` or `std::string` is laid out by the standard library that
+  compiled it. A plugin built against another library (or another build mode,
+  or a prebuilt libtorch with different settings) reads the engine's objects
+  as garbage, silently.
+- Memory must be freed by the side that allocated it.
+- If engine classes crossed the interface, every engine change would force
+  every plugin to be rebuilt. A versioned C struct can grow without that.
+- Fortran QM codes and Python models (through `ctypes`) can implement a C
+  interface, but not a C++ one.
 
-- **Its layout belongs to the compiler that built it.** A `std::vector` or
-  `std::string` is laid out by the standard library it was compiled with
-  (GCC's libstdc++ or LLVM's libc++, their versions, debug settings, GCC's
-  old and new string ABI). If the engine and a plugin were built differently,
-  each reads the other's object as garbage, and nothing reports an error.
-  This is the normal case for the ML plugins on [page 6](06-ml-library-versions.md),
-  each built against its own pinned library stack. (Unverified example:
-  older PyTorch wheels were built with GCC's old string ABI,
-  `_GLIBCXX_USE_CXX11_ABI=0`.)
-- **Memory could be freed by the wrong side.** If a plugin resized a vector
-  the engine created, the plugin's allocator would free the engine's memory.
-  That works only while both share one C++ runtime.
-- **The licence boundary needs a small, self-contained header.** A GPL plugin
-  compiles against `amber_plugin.h` and nothing else from the engine.
-- **Other languages.** A C interface can also be implemented in Fortran or
-  reached from Python (`ctypes`); a C++ one cannot.
-
-### Why not a C++ interface with a compatible-compiler rule?
-
-A natural alternative is a C++ interface that passes `std::vector`, `std::string`
-and engine classes directly, and simply requires every plugin to be built
-with the same or a compatible compiler. This is roughly how LAMMPS's own
-plugins work (unverified, from memory). Requiring a compatible compiler is a
-reasonable rule, and on Linux, where GCC and Clang share the libstdc++
-standard library and libstdc++ stays backward compatible, it is mostly enough
-for plugins whose source you compile yourself. The C interface is still the
-better choice, for four reasons that a compiler rule does not cover:
-
-1. **Prebuilt libraries inside a plugin.** A plugin is often a thin layer
-   around a library that arrives already compiled: libtorch for an ML model,
-   a vendor's QM library. The plugin must match that library's
-   standard-library settings to talk to it, and the engine's settings to talk
-   to the engine. If the two differ (for example GCC's old and new
-   `std::string` layout, chosen by `_GLIBCXX_USE_CXX11_ABI`; older PyTorch
-   wheels used the old one, unverified), no build of the plugin satisfies
-   both. With a C interface the plugin matches only its library; the engine
-   sees plain C.
-2. **Build settings change container layouts.** Debug or checked builds of
-   the standard library (`_GLIBCXX_DEBUG`, sanitizer builds) lay out
-   `std::vector` differently. A plugin built that way and loaded into a
-   release engine reads garbage, with no error message. A C struct of
-   pointers and counts has one layout in every build.
-3. **Engine versions.** If engine classes cross the interface, adding one
-   member to one of them changes its layout, and every plugin must be rebuilt
-   for every engine version, including plugins whose authors have moved on.
-   A versioned C struct can grow (new fields at the end, a size or version
-   field at the front) without breaking plugins that are already built. This,
-   more than the compiler, is what a C++ interface ties a plugin to.
-4. **Other languages and platforms.** A Fortran QM code, or a Python model
-   reached through `ctypes`, can implement a C interface but not a C++ one.
-   macOS uses libc++ by default rather than libstdc++, so "compatible
-   compiler" means different things on different platforms.
-
-What the C interface costs, by comparison, is small and paid once: the
-header-only wrapper below, which gives plugin authors the same containers and
-spans on their side that the engine has on its side.
-
-### The rules
-
-1. **Plain C at the boundary.** Functions, C structs, fixed-width integers,
-   `double`/`float`, and pointer-plus-count pairs. No standard-library types,
-   exceptions, templates or virtual functions cross it.
-2. **Containers on both sides.** The engine owns `std::vector`s and passes
-   `.data()` and `.size()`. The plugin wrapper turns them back into
-   `std::span`s (no copy) or `std::vector`s (a copy it owns).
-3. **Nested lists as offsets plus indices** (compressed sparse row, CSR):
-   `offsets[i]` to `offsets[i+1]` is atom `i`'s part of one flat `index`
-   array. A LAMMPS neighbor list (`numneigh[i]` neighbors starting at
-   `firstneigh[i]`) holds the same information, so plugins written for that
-   layout map onto it directly (LAMMPS details from memory, unverified; see
-   [page 3](03-neighbor-lists.md)). CSR is also the layout a GPU kernel wants.
-4. **Explicit ownership: whoever allocates, frees.** Inputs are read-only
-   views, valid only during the call; a plugin that needs them later copies
-   them (as `init_fragment` copies its atom indices). Outputs go into buffers
-   the engine owns. A result whose size only the plugin knows is returned in
-   a plugin-owned buffer together with a matching `release` call.
-5. **Errors as return codes**, plus a call that returns the last error's text.
-   The wrapper converts exceptions to codes inside the plugin, and the engine
-   converts codes back to exceptions on its side.
-6. **One interface version**, checked at load; the wrapper header carries the
-   same version.
-
-The code below is illustration, simplified to show the idea. It is not
-proposed code.
+The rules:
+1. Functions, C structs, fixed-width integers, `double`, and pointer-plus-count
+   pairs cross the boundary. Nothing from the C++ standard library, no
+   exceptions, no templates.
+2. Coordinates and forces cross as page 0's interleaved arrays: one pointer to
+   `x0 y0 z0 x1 ...` and a particle count.
+3. Nested lists cross as offsets plus indices (CSR), as on
+   [page 3](03-neighbor-lists.md).
+4. Whoever allocates frees. Inputs are views valid only during the call.
+   Outputs go into engine-owned buffers. A result whose size only the plugin
+   knows (a saved state, section 5) comes in a plugin-owned buffer with a
+   matching `release` call.
+5. Errors are return codes, plus a call that returns the last error's text.
+   The wrapper turns exceptions into codes inside the plugin, and the engine
+   turns codes back into exceptions.
 
 ```c
-/* amber_plugin.h: the only file both sides compile against. Plain C. */
-typedef struct { int64_t n; const double* data; } amb_in_f64;   /* read-only view   */
-typedef struct { int64_t n; double*       data; } amb_out_f64;  /* engine-owned out */
-typedef struct {                       /* nested list: offsets + indices (CSR)   */
-    int64_t        n_rows;             /* atoms that own a list                  */
-    const int64_t* offsets;            /* n_rows + 1 entries                     */
-    const int64_t* index;              /* offsets[n_rows] entries, 0-based       */
-} amb_csr;
-
-int         amb_eval(void* handle, amb_in_f64 x, amb_in_f64 y, amb_in_f64 z,
-                     const amb_csr* neighbors, double* energy,
-                     amb_out_f64 fx, amb_out_f64 fy, amb_out_f64 fz); /* 0 = ok */
-const char* amb_last_error(void* handle);
+/* amber_plugin.h: the only file both sides compile against. */
+typedef struct { int64_t n; const double* data; } amb_in_f64;
+typedef struct { int64_t n; double*       data; } amb_out_f64;
+typedef struct { int64_t n; const int64_t* data; } amb_in_i64;
 ```
 
 ```cpp
-// Engine side: owns everything in containers, hands out views for one call.
-struct CsrList { std::vector<std::int64_t> offsets, index; };
-
-amb_in_f64  in (const std::vector<double>& a) { return {std::int64_t(a.size()), a.data()}; }
-amb_out_f64 out(std::vector<double>& a)       { return {std::int64_t(a.size()), a.data()}; }
-
-amb_csr nb{ std::int64_t(nl.offsets.size()) - 1, nl.offsets.data(), nl.index.data() };
-if (plugin.eval(h, in(s.x), in(s.y), in(s.z), &nb, &energy,
-                out(s.fx), out(s.fy), out(s.fz)) != 0)
-    throw PluginError(plugin.last_error(h));      // codes become exceptions here
-```
-
-```cpp
-// Plugin side. amber_plugin.hpp is header-only and compiled INTO the plugin,
-// so it always matches the plugin's own compiler.
+// Plugin side: amber_plugin.hpp is header-only and compiled INTO the plugin.
 namespace amb {
 inline std::span<const double> view(amb_in_f64 v) { return {v.data, std::size_t(v.n)}; }
-inline std::span<const std::int64_t> row(const amb_csr& c, std::int64_t i) {
-    return {c.index + c.offsets[i], std::size_t(c.offsets[i + 1] - c.offsets[i])};
+inline std::span<double>       view(amb_out_f64 v) { return {v.data, std::size_t(v.n)}; }
 }
-}
+```
 
-extern "C" int amb_eval(void* h, amb_in_f64 x, amb_in_f64 y, amb_in_f64 z,
-                        const amb_csr* nb, double* energy,
-                        amb_out_f64 fx, amb_out_f64 fy, amb_out_f64 fz) {
-    try {
-        auto& model = *static_cast<MyModel*>(h);          // the plugin's own C++ state
-        for (std::int64_t i = 0; i < nb->n_rows; ++i)
-            for (std::int64_t j : amb::row(*nb, i)) model.add_pair(i, j);
-        *energy += model.run(amb::view(x), amb::view(y), amb::view(z),
-                             fx.data, fy.data, fz.data);  // forces accumulated (+=)
-        return 0;
-    } catch (const std::exception& e) {
-        return model_fail(h, e.what());                   // stored for amb_last_error
+## 2. Plugin instances and fragments
+
+**The decision:** when several systems on one rank (λ windows, replicas) all
+use the same plugin, how many plugin instances exist, and what is a fragment?
+
+A **fragment** is one use of a plugin by one system: page 13's `ProviderUse`
+for that plugin, with its selection (QM atoms, an ML molecule), its options
+(charge, multiplicity, method settings) and the system it belongs to.
+
+### Option A: one instance per fragment
+
+```cpp
+for (auto& use : qm_uses)                       // one per system per QM region
+    use.instance = plugin.create(task_comm, use.options);   // model loaded each time
+```
+
+**Benefits**
+- Each instance is independent; no fragment bookkeeping in the plugin.
+
+**Limitations**
+- A model or basis-set data is loaded once per fragment. With twelve λ windows
+  sharing one ML model, that's twelve copies.
+
+**Performance**
+- Memory: an ML model of hundreds of MB times the number of windows can exceed
+  GPU memory.
+- No batching: each fragment is a separate call, even when the plugin could
+  evaluate many in one.
+
+### Option B: one instance per plugin library and task, fragments registered into it
+
+```c
+/* Lifecycle, in the C header. */
+int  amb_create(void** handle, MPI_Fint task_comm, const char* options);   /* collective */
+int  amb_add_fragment(void* handle, const amb_fragment_spec* spec, int32_t* frag_id);
+int  amb_eval(void* handle, const amb_eval_request* req, amb_eval_result* res);  /* collective */
+void amb_destroy(void* handle);                                            /* collective */
+```
+
+```cpp
+// Engine side, on each rank of the task: one instance per plugin library.
+std::map<std::string, std::unique_ptr<PluginInstance>> instances;    // key: library
+for (const FragmentPlan& f : plan.fragments_for_task(my_task)) {
+    auto& inst = instances[f.library];
+    if (!inst) inst = std::make_unique<PluginInstance>(f.library, my_task_comm, f.plugin_options);
+    f_ids[{f.system, f.provider}] = inst->add_fragment(f);   // copies indices, options
+}
+```
+
+**Benefits**
+- The model is loaded once per rank, whatever the number of systems.
+- The plugin sees all its fragments and can batch them (ML) or schedule them
+  (QM).
+- Fragments from different systems are just more fragments. The plugin
+  doesn't need to know about λ windows or replicas.
+
+**Limitations**
+- The plugin keeps per-fragment bookkeeping (a table indexed by `frag_id`).
+- A fragment's options must be complete in its spec. Settings shared by all
+  fragments go in the instance's options.
+
+**Performance**
+- One model in memory per rank and task.
+- Batching many small fragments in one call is the main speed-up for ML
+  plugins on GPUs.
+
+### Suggested choice: option B
+
+**Why:** it keeps the original "one instance, many fragments" design and
+extends it naturally to several systems per rank. Instances are per task as
+well as per library, because different tasks have different communicators
+(section 3), and a plugin instance belongs to exactly one communicator.
+
+## 3. Plugins and MPI: what is broadcast, what is created
+
+**The decision:** page 0's broadcast sends plain data. A plugin instance is a
+resource: a loaded library, GPU memory, maybe MPI state of its own. How does
+it fit?
+
+Page 0's rules for pointer members already answer this, in two halves:
+
+| Item | Kind | What happens |
+|------|------|--------------|
+| plugin spec: library name, instance options, task name | plain data in the `RunPlan` | broadcast |
+| fragment spec: system, provider, particle indices (resolved from masks by rank 0), charge, multiplicity, method options | plain data in the `RunPlan` | broadcast |
+| `PluginInstance` (the `void*` handle, the loaded `.so`) | resource handle | **never broadcast**; every rank of the plugin's task creates its own from the broadcast spec |
+| plugin-internal state (SCF guess, ML caches) | owned by the plugin | **never broadcast**; saved through the plugin when a checkpoint needs it (section 5) |
+
+```cpp
+struct FragmentPlan {                          // plain data: in the RunPlan, broadcast
+    std::string library, task;
+    std::size_t system = 0, provider = 0;
+    std::vector<std::int64_t> particles;       // real atoms only (page 13: no virtual sites)
+    int charge = 0, multiplicity = 1;
+    std::vector<std::pair<std::string, std::string>> options;
+    template <class F> void visit_members(F&& f) {
+        f(library); f(task); f(system); f(provider); f(particles);
+        f(charge); f(multiplicity); f(options);
     }
-}
+};
+
+class PluginInstance {                         // a resource: created per rank, never sent
+public:
+    PluginInstance(const std::string& library, const Communicator& task, const Options& opt);
+    ~PluginInstance();                         // amb_destroy, then dlclose
+    int add_fragment(const FragmentPlan& f);
+    void eval(const EvalRequest& req, EvalResult& res);
+private:
+    std::unique_ptr<void, DlCloser> library_;  // dlopen handle, closed by DlCloser
+    void* handle_ = nullptr;                   // plugin's opaque handle: C interface only
+};
+```
+
+A plugin that computes in parallel receives its task's communicator at
+`create` and uses it internally. A plugin that computes serially is created
+on a task of one rank. The engine never splits work for the plugin. The
+plugin decides how to use the ranks it was given. (A plugin built against a
+different MPI library than the engine's is the separate problem of
+[page 5](05-mpi-rank-groups.md).)
+
+**Benefits**
+- The broadcast stays what page 0 designed: plain data, two MPI calls.
+- Creation is the same on every rank, so every rank's plugin state starts
+  identical. That's what collective plugins need.
+
+**Limitations**
+- `create` is collective on the task communicator: if one rank fails to load
+  the library, all ranks must find out. The engine checks the result with an
+  `MPI_Allreduce` on the task communicator before going on.
+
+**Performance**
+- Loading happens once per rank at setup. Ranks outside the task never load
+  the plugin, so MM-only ranks don't pay its memory.
+
+### Suggested choice: specs broadcast, instances created per task, as above
+
+**Why:** it is page 0's rule (data is sent, resources are recreated) applied
+to plugins, so there is nothing new to learn. It also puts each plugin
+exactly on the ranks the input gave it.
+
+## 4. A step with a QM task
+
+**The decision:** when the QM provider runs on its own task (page 13,
+section 8), how do coordinates reach it and forces come back?
+
+The QM code needs:
+- the positions of its real atoms (and the link atoms the engine places);
+- the positions and charges of the embedding particles, including virtual
+  sites such as TIP4P/Ew M sites.
+
+It returns:
+- its energy;
+- the forces on its atoms;
+- the forces on the embedding charges.
+
+```mermaid
+sequenceDiagram
+    participant MM as MM task (ranks 0–1)<br/>owns the state
+    participant G as group communicator
+    participant QM as QM task (ranks 2–31)<br/>plugin instance
+    MM->>MM: build virtual sites, place link atoms
+    MM->>G: broadcast QM inputs (atoms, embedding positions + charges)
+    G->>QM: inputs on every QM rank
+    par
+        MM->>MM: MM forces
+    and
+        QM->>QM: amb_eval (collective on the task)
+    end
+    QM->>G: energy and forces (from QM task rank 0)
+    G->>MM: received by MM task rank 0
+    MM->>MM: sum weighted forces, spread virtual-site forces, integrate
+```
+
+### Option A: the whole coordinate array goes to the QM task every step
+
+**Benefits**
+- Simple. The QM task can also build its embedding list itself.
+
+**Limitations**
+- Sends data the QM code may not use (atoms beyond the embedding cutoff).
+
+**Performance**
+- 3n doubles per step: for 100,000 atoms, 2.4 MB. Compared with an ab initio
+  QM step that takes seconds, this is negligible.
+
+### Option B: the MM task sends only what the fragment needs
+
+```cpp
+struct EvalRequest {                         // engine-owned, one per fragment per step
+    int32_t frag_id = 0;
+    std::vector<double> qm_xyz;              // real QM atoms + link atoms, interleaved
+    std::vector<double> embed_xyz;           // embedding positions, interleaved
+    std::vector<double> embed_charge;        // incl. virtual sites (TIP4P M), MM charges
+    bool forces = true;                      // false: energy-only (FEP/MBAR)
+    int32_t slot = 0;                        // evaluation slot (section 5)
+};
+struct EvalResult {
+    double energy = 0.0;
+    std::vector<double> qm_force, embed_force;   // same layouts as the request
+};
 ```
 
 **Benefits**
-
-- Memory safety where the code lives: every object on both sides is owned by
-  a container; the raw pointers exist only for the duration of one call.
-- Nested lists, including LAMMPS-style neighbor lists, cross without copies.
-- A plugin built with any compiler, any pinned library stack or any licence
-  still loads.
-- Plugin authors write ordinary C++ against the wrapper.
+- The request says exactly what the QM code computes with, which also
+  documents the embedding.
+- The same request works whether the plugin runs on its own task or on the
+  MM ranks (no message then, just a call).
 
 **Limitations**
+- The MM task builds the request every step: the embedding list, the link
+  atoms, the charges after any redistribution.
 
-- The wrapper header is extra code to write once and to version with the
-  interface.
-- Every new kind of data needs a C view type (a flat array, a CSR list, a
-  string as pointer plus length).
-- The ownership rules (views valid only during the call, `release` for
-  plugin-owned results) must be documented and tested; the compiler does not
-  check them.
+**Performance**
+- The message is as small as it can be. More importantly, the expensive
+  QM-specific preparation (link atoms, charge redistribution) is done once,
+  on the MM side, rather than duplicated on every QM rank.
+- MM forces and the QM call run at the same time on different ranks, so the
+  step takes as long as the slower task.
 
-## The lifecycle, as the engine would drive it
+### Suggested choice: option B
 
-The code on this page is illustration, simplified to show one idea each. It
-is not proposed code. Engine-side objects own their data in C++ containers;
-raw pointers appear only in the calls into the plugin.
+**Why:** the request type is the natural unit of the plugin interface anyway:
+it is what `amb_eval` receives. Building it on the MM side keeps link-atom
+placement and charge handling in the engine, where Q21 decided they belong.
+Plugins see only atoms and point charges. That is also exactly why TIP4P M
+sites cause no trouble: they arrive as embedding charges, never as atoms.
 
-```cpp
-// Engine side. LoadedPlugin wraps the C function pointers and the opaque handle.
-LoadedPlugin plugin = LoadedPlugin::open("libqm.so");   // dlopen + dlsym
-plugin.create(config);                       // model loaded once, inside the plugin
-PluginCaps caps = plugin.capabilities();     // the Q18 question: how this is read
+## 5. Trial evaluations and the plugin's own state
 
-if (run.needs_virial() && !caps.virial)
-    throw SetupError("plugin 'qm' has no virial; use a Monte Carlo barostat");
+**The decision:** Hamiltonian replica exchange and Monte Carlo moves evaluate
+a trial in a second evaluation slot, then keep one of the two (page 13,
+section 4). A QM plugin keeps state between steps: its SCF density or
+orbitals, used as the next starting guess. How does a trial evaluation avoid
+overwriting the guess the accepted state needs?
 
-for (const FragmentSpec& f : input.fragments("qm")) {
-    std::vector<std::int64_t> idx = topology.select(f.mask);   // engine resolves "@1-20,:3"
-    int id = plugin.init_fragment(f.label.c_str(), idx.size(), idx.data(),
-                                  f.options);                 // plugin copies idx
-    region_of[id] = f.region;
-}
+### Option A: the plugin knows nothing; trials overwrite its state
 
-for (int step = 0; step < nsteps; ++step) {
-    plugin.eval(state.x.size(), state.x.data(), state.y.data(), state.z.data(),
-                state.box.data(), weights.data(),            // weights passed per call
-                &energy, state.fx.data(), state.fy.data(), state.fz.data());
-}
-plugin.destroy();                            // also run by LoadedPlugin's destructor
-```
+**Benefits**
+- No interface support.
 
-## The options for the capability report
+**Limitations**
+- After a rejected trial, the next SCF starts from the trial's density, which
+  belongs to other coordinates or another Hamiltonian.
 
-### Q18-A: one versioned struct, filled once at load
+**Performance**
+- More SCF iterations after every rejected trial. That is costly when exchange
+  attempts are frequent.
 
-The plugin fills a C struct. Its first field is the struct's own size, so a
-newer engine can tell which fields an older plugin knows about, and fields can
-be added later without breaking old plugins.
+### Option B: evaluation slots in the interface
+
+Each request carries the engine's slot number. The plugin keeps its restart
+data per fragment and per slot, and the engine tells it which slot won.
 
 ```c
-/* In the shared C header. */
+int amb_eval(void* handle, const amb_eval_request* req, amb_eval_result* res); /* req->slot */
+int amb_commit(void* handle, int32_t frag_id, int32_t slot);   /* this slot's data is now current */
+```
+
+```cpp
+const int trial = 1 - slots.current;
+qm.eval(make_request(sys, partner, frag, trial), slots.eval[trial]);
+if (metropolis_accept(/* ... */)) {
+    slots.current = trial;
+    qm.commit(frag, trial);                  // plugin keeps the trial's density as the guess
+}                                            // rejected: plugin's current slot is untouched
+```
+
+**Benefits**
+- The plugin's restart data follows the engine's choice exactly.
+- Mirrors the engine's own two slots, so there's one concept to learn.
+
+**Limitations**
+- Plugins with restart state must store two copies per fragment. A plugin with
+  no restart state ignores the slot (and reports it, section 6).
+
+**Performance**
+- After a rejected trial, the next SCF starts from the right guess, so it
+  converges in its normal number of iterations.
+- The memory cost is one extra density per fragment, small next to the QM
+  work itself.
+
+### Saving plugin state in checkpoints
+
+The same per-fragment state is what a restart needs. An optional call returns
+it as an opaque, plugin-owned byte buffer that the engine stores in its
+checkpoint, and gives back at restart.
+
+```c
+int  amb_save(void* handle, int32_t frag_id, const uint8_t** bytes, int64_t* n);   /* plugin-owned */
+void amb_release(void* handle, const uint8_t* bytes);
+int  amb_load(void* handle, int32_t frag_id, const uint8_t* bytes, int64_t n);
+```
+
+The engine treats the bytes as opaque: it doesn't interpret them, it only
+stores them with the system and returns them to the same plugin.
+
+### Suggested choice: option B, plus optional save/load
+
+**Why:** without slots, every rejected exchange costs a poorly converging SCF.
+The slots match the engine's two-evaluation design, and save/load reuses the
+same per-fragment state for checkpoints. Both are capabilities, so simple
+plugins don't need them.
+
+## 6. How a plugin reports what it supports
+
+**The decision (Q18):** how does the engine learn, right after loading, what
+a plugin can do, so that an impossible run is refused at setup rather than
+producing wrong numbers?
+
+The capabilities that pages 0, 13 and this page rely on:
+
+| Capability | Why the engine needs to know |
+|-----------|------------------------------|
+| virial | a virial-based barostat needs it (a Monte Carlo barostat doesn't) |
+| periodic box | PME embedding, minimum-image distances |
+| energy-only evaluation | FEP/MBAR energies at other λ values |
+| per-fragment energies | λ-weighted providers (page 13, section 2) |
+| embedding charges and their forces | electrostatic QM/MM embedding |
+| MPI-parallel (uses the task communicator) | whether a task of more than one rank makes sense |
+| batching, maximum fragments per call | how the engine groups fragments |
+| evaluation slots | trial evaluations (section 5) |
+| save/load state | checkpoints and restarts |
+| neighbor list wanted, cutoff | [page 3](03-neighbor-lists.md) |
+
+### Option A: one versioned struct, filled once at load
+
+```c
 typedef struct {
-    uint32_t struct_size;        /* sizeof as the plugin was compiled */
+    uint32_t struct_size;            /* sizeof as the plugin was compiled */
     uint32_t abi_version;
-    uint32_t has_virial;         /* 0 or 1 */
-    uint32_t has_periodic;
-    uint32_t has_energy_only;    /* Q26 */
-    uint32_t has_region_energies;/* Q26 */
-    uint32_t max_batch_fragments;/* 1 = no batching */
-    uint32_t needs_neighbor_list;/* page 3 */
-    double   neighbor_cutoff_A;  /* Angstrom */
-} ext_caps_t;
-
-int ext_get_caps(void* handle, ext_caps_t* out);
+    uint32_t virial, periodic, energy_only, fragment_energies;
+    uint32_t embedding, mpi_parallel, eval_slots, save_state;
+    uint32_t max_batch_fragments;    /* 1 = no batching */
+    uint32_t wants_neighbor_list;
+    double   neighbor_cutoff_angstrom;
+} amb_caps;
+int amb_get_caps(void* handle, amb_caps* out);
 ```
 
 ```cpp
-// Engine side: copy into an engine-owned struct, then check.
-ext_caps_t raw{}; raw.struct_size = sizeof raw;
-plugin.get_caps(plugin.handle(), &raw);
-PluginCaps caps = PluginCaps::from(raw);   // fields beyond raw.struct_size stay "no"
+amb_caps raw{};  raw.struct_size = sizeof raw;
+plugin.get_caps(&raw);
+const PluginCaps caps = PluginCaps::from(raw);   // fields past raw.struct_size read as "no"
 ```
 
 **Benefits**
-
-- Every capability has a fixed name and type; the compiler catches typos on
-  both sides.
-- Cheap and simple to check: read once at load.
-- The list of capabilities is documented in one place, the header.
+- Every capability has a fixed name and type, checked by the compiler.
+- `struct_size` lets new fields be added without breaking built plugins.
 
 **Limitations**
+- Each new capability needs a header change and a new interface version.
 
-- Every new capability needs a header change and a new interface version.
-- A plugin that wants to report something the struct has no field for (a
-  method-specific limit, say) cannot.
-- The `struct_size` rule must be followed exactly by every plugin author, or
-  older and newer builds misread each other.
+**Performance**
+- Read once at setup.
 
-### Q18-B: a query function by name
-
-The engine asks for each capability by a text key; the plugin answers with a
-text value, or "unknown".
+### Option B: a query by name
 
 ```c
-/* Returns 0 and fills value if known; 1 if the key is unknown. */
-int ext_query(void* handle, const char* key, char* value, size_t value_len);
-```
-
-```cpp
-// Engine side: keys and answers live in std::string.
-std::string ask(const LoadedPlugin& p, const std::string& key) {
-    std::array<char, 256> buf{};
-    if (p.query(p.handle(), key.c_str(), buf.data(), buf.size()) != 0) return "";
-    return std::string(buf.data());
-}
-
-bool virial         = ask(plugin, "virial") == "yes";
-std::string rcut    = ask(plugin, "neighbor.cutoff_A");  // text: engine must parse it
-std::string fmt     = ask(plugin, "neighbor.format");    // free-form, any new key works
-double cutoff_A     = rcut.empty() ? 0.0 : std::stod(rcut);
+int amb_query(void* handle, const char* key, char* value, size_t value_len);
 ```
 
 **Benefits**
-
-- New capabilities need no header change: a new key is enough.
-- A plugin can report method-specific facts (largest basis set, supported
-  elements) the engine did not foresee.
-- Old plugins simply answer "unknown" to new keys.
+- New keys need no header change; a plugin can report facts the engine
+  didn't foresee (supported elements, maximum angular momentum).
 
 **Limitations**
+- Typos and value formats are checked only at run time; a misspelled key
+  reads as "unknown".
 
-- Spelling and value formats are checked only at run time; a typo in a key
-  silently reads as "unknown".
-- The engine must parse text answers (numbers, yes/no), each with its own
-  error handling.
-- Without discipline, keys multiply and differ between plugins; a registry of
-  keys is still needed.
+**Performance**
+- Read once at setup.
 
-### Q18-C: a fixed struct for the core, a query by name for extensions
-
-The capabilities every run depends on (virial, periodic box, energy-only,
-per-region energies, batching, neighbor list) go in the struct of Q18-A.
-Anything else goes through the query of Q18-B.
+### Option C: the struct for the core, the query for extensions
 
 ```cpp
-PluginCaps caps = PluginCaps::from(read_caps_struct(plugin));  // checked strictly
-if (run.uses_constant_pressure() && !caps.virial && !run.uses_mc_barostat())
-    throw SetupError("plugin 'qm' cannot run with a virial-based barostat");
-
-// Extensions: optional, plugin-specific, used only by code that knows the key.
-std::string max_l = ask(plugin, "qm.max_angular_momentum");
-if (!max_l.empty() && basis.max_l() > std::stoi(max_l))
-    throw SetupError("basis set exceeds what plugin 'qm' supports");
+const PluginCaps caps = PluginCaps::from(read_caps_struct(plugin));   // strict, typed
+if (run.needs_virial() && !caps.virial)
+    throw SetupError("plugin 'dftb' has no virial: use a Monte Carlo barostat");
+if (std::string max_l = plugin.query("qm.max_angular_momentum"); !max_l.empty())
+    check_basis(basis, std::stoi(max_l));                             // plugin-specific
 ```
 
-**Benefits**: the checks every run relies on are strict and typed; growth at
-the edges needs no interface change.
+**Benefits**
+- The checks every run depends on are strict and typed. Plugin-specific
+  facts need no interface change.
 
-**Limitations**: two mechanisms to document and test; someone has to decide,
-for each new capability, whether it belongs in the struct (and a version bump)
-or in the query.
+**Limitations**
+- Two mechanisms; each new capability needs a decision about where it goes.
 
-## What a missing capability means
+**Performance**
+- Read once at setup.
 
-Whatever shape is chosen, the engine needs a rule for each missing
-capability. A fallback is only safe where one is defined. A plugin with no
-virial can still run at constant pressure under a Monte Carlo barostat (which
-needs energies only), but not under a virial-based barostat; the engine
-should refuse that run at setup rather than use a zero virial. The Gemini
-proposal suggests the engine "skip or zero/handle virial accumulation"; a
-silent zero would give a wrong pressure, so this is where the proposal needs
-a stricter rule.
+### Suggested choice: option C
+
+**Why:** the table above is the core: every run's correctness depends on
+those answers, so they get the typed struct. Everything plugin-specific goes
+through the query. The rule for a missing capability is strict: the engine
+refuses the run at setup with a message saying what to change. It never
+substitutes a zero, for example a zero virial, which would give a wrong
+pressure.
 
 ## What else it affects
 
-- [Page 3](03-neighbor-lists.md), **Q20**: the neighbor list crosses the
-  boundary as a C view (pairs or CSR) under the rules above.
-
-- [Page 1](01-topology-replicas-sampling.md), **Q26**: energy-only and
-  per-region energies are two of the capabilities this report would carry;
-  Q26 decides whether they are required or optional.
-- [Page 3](03-neighbor-lists.md), **Q20**: whether a plugin wants the engine's
-  neighbor list is a capability.
-- [Page 5](05-mpi-rank-groups.md), **Q27, Q28**: MPI support is a capability.
-- [Page 6](06-ml-library-versions.md), **Q19**: a worker process would sit
-  behind the same interface.
-- **Q10** (licensing, needs legal advice): a self-contained C header makes
-  separate builds possible; it does not by itself settle whether a GPL plugin
-  and a proprietary engine form one combined work.
-- **Q13**: masks like `"@1-20,:3"` resolved by the engine assume the input
-  keeps Amber's selection language.
-
-## The survey question
-
-- **Q29** (decided 2026-12-01) Containers on both sides, plain C views at the
-  boundary, a header-only C++ wrapper in each plugin.
-
-- **Q18** How should a plugin report what it supports: one versioned
-  structure filled once at load, a query by name, or a fixed structure for the
-  core plus a query by name for extensions?
+- [Page 0, data structures](00-data-structures.md): coordinates and forces
+  cross as the interleaved arrays; plugin specs ride the broadcast; instances
+  follow the "resources are recreated" rule.
+- [Page 3, neighbor lists](03-neighbor-lists.md): the neighbor list crosses
+  as offsets plus indices; whether a plugin wants it is a capability.
+- [Page 4, several QM regions](04-multiple-qm-regions.md): each QM region is a
+  fragment; mutual polarization between regions shapes what a request holds.
+- [Page 5, MPI rank groups](05-mpi-rank-groups.md): plugins built against a
+  different MPI library than the engine's.
+- [Page 6, ML library versions](06-ml-library-versions.md): a plugin that
+  must run as a separate worker process sits behind the same interface.
+- [Page 13, multiple systems, QM/MM and the input](13-input-file-format.md):
+  fragments are the `ProviderUse`s of the systems' Hamiltonians; tasks decide
+  which ranks create which instance.
+- Q10 (licensing): a self-contained C header makes separate builds possible.
+  Whether a GPL plugin and a proprietary engine form one combined work is a
+  legal question, not settled here.

@@ -45,7 +45,7 @@ flowchart LR
 |---|-------|------------------|--------|
 | 0 | [Data structures: topology, state and replicas](00-data-structures.md) | — | draft (merges page 1), 2026-12-02 |
 | 1 | [Topology, replicas and sampling methods](01-topology-replicas-sampling.md) | Q22–Q26 | written |
-| 2 | [Plugin interface: lifecycle, fragments, capabilities](02-plugin-interface.md) | Q18, Q26; Q29 decided | written |
+| 2 | [Plugins: the interface, fragments, and MPI](02-plugin-interface.md) | Q18; Q29 decided | rewritten (new format), 2026-12-02 |
 | 3 | [Neighbor lists between the engine and plugins](03-neighbor-lists.md) | Q20 | written |
 | 4 | [Several QM regions and polarizable force fields](04-multiple-qm-regions.md) | Q4; Q21 decided | written |
 | 5 | [MPI rank groups and MPI-parallel plugins](05-mpi-rank-groups.md) | Q27, Q28 | written |
