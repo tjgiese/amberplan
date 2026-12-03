@@ -26,13 +26,13 @@ A simulation step, in the design being discussed, looks like this:
 flowchart LR
     T[("Topology<br/>(particles, charges,<br/>bonded terms, parameters)<br/>read-only, shared")]
     H["Hamiltonian<br/>(which provider computes what,<br/>weights, rank tasks)"]
-    S["State per system<br/>(coordinates, velocities,<br/>box, temperature, λ)"]
+    S["State per system<br/>(coordinates, velocities,<br/>box, temperature,<br/>control variables λ, …)"]
     subgraph P["Force providers"]
         MM["MM kernels<br/>(bonds, LJ, PME)"]
         QM["QM plugin"]
         ML["ML plugin"]
     end
-    E["Ensemble layer<br/>(integrator, thermostat,<br/>barostat, replica exchange,<br/>λ schedule)"]
+    E["Ensemble layer<br/>(integrator, thermostat,<br/>barostat, replica exchange,<br/>protocols: λ schedules)"]
     T --> MM & QM & ML
     H --> MM & QM & ML
     S --> MM & QM & ML
@@ -47,7 +47,7 @@ flowchart LR
 | 1 | [Scope, scale and the roadmap](01-scope-and-roadmap.md) | rewritten (new format); development order added, 2026-12-02 |
 | 2 | [Data structures: topology, state and replicas](02-data-structures.md) | approved (new format), 2026-12-02 |
 | 3 | [Files, the existing tools, and Python](03-files-input-python.md) | rewritten (new format), 2026-12-02 |
-| 4 | [Multiple systems, QM/MM, and the input file](04-input-file-format.md) | draft, 2026-12-02 |
+| 4 | [Multiple systems, QM/MM, and the input file](04-input-file-format.md) | draft, 2026-12-02; control variables and PITI added |
 | 5 | [Plugins: the interface, MPI, and library versions](05-plugins-mpi-and-library-versions.md) | merged from pages 2, 5 and 6, 2026-12-02 |
 | 6 | [Neighbor lists between the engine and plugins](06-neighbor-lists.md) | rewritten (new format), 2026-12-02 |
 | 7 | [QM and ML regions: coupling, several regions, and long-range electrostatics](07-qm-ml-regions.md) | merged from pages 4, 7 and 8, 2026-12-02 |

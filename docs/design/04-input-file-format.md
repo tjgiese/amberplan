@@ -13,8 +13,10 @@ a "system" is when some systems use QM/MM, and how the user describes all of
 it in the input, including how the MPI ranks are divided among systems and
 among the parts of each system.
 
-1. [What a system is: topology, Hamiltonian and state](#1-what-a-system-is)
-2. [Alchemical end states](#2-alchemical-end-states)
+1. [What a system is: topology, Hamiltonian and state](#1-what-a-system-is),
+   and [what λ is: control variables and protocols](#control-variables-what-λ-is)
+2. [Alchemical end states](#2-alchemical-end-states), including
+   [parameter-interpolated end states (PITI)](#parameter-interpolated-end-states-piti)
 3. [What QM/MM changes](#3-what-qmmm-changes)
 4. [What replica exchange and free-energy methods require](#4-what-replica-exchange-and-free-energy-methods-require)
 5. [Reading the existing Amber inputs](#5-reading-the-existing-amber-inputs)
@@ -83,8 +85,8 @@ parts can systems share?
 | Part | Holds | Changes during the run? | Shared between systems? |
 |------|-------|------------------------|-------------------------|
 | **Topology** | every particle (real atoms and virtual sites), charges, types, bonded terms, MM parameters, exclusions, molecules, named selections ("ligand", "QM water") | no | yes, when the particles are the same |
-| **Hamiltonian** | the force providers: which method (MM kernels, a QM plugin, an ML plugin) acts on which selection, which MM terms each one replaces, its λ weight, the QM/MM coupling (embedding, link atoms) | no (regions are fixed at setup, decided) | yes, when the energy model is the same |
-| **State** | coordinates, velocities, box, λ, temperature, evaluation slots | yes | never |
+| **Hamiltonian** | the force providers: which method (MM kernels, a QM plugin, an ML plugin) acts on which selection, which MM terms each one replaces, how its weight depends on a control variable (constant, 1 − λ, λ), restraints (their form, atoms, force constants and which control variable they depend on), interpolated parameters (PITI), the QM/MM coupling (embedding, link atoms) | no (regions are fixed at setup, decided) | yes, when the energy model is the same |
+| **State** | coordinates, velocities, box, temperature, time, the current values of the control variables (λ, …), evaluation slots | yes | never |
 
 ```cpp
 struct System {
@@ -102,12 +104,22 @@ struct ProviderUse {
     std::unique_ptr<ForceProvider> provider;
     Selection particles;      // which particles it acts on
     TermMask  replaces;       // which MM terms it replaces (e.g. electrostatics inside the QM region)
-    Weight    weight;         // constant, 1 - λ, or λ
+    Weight    weight;         // a rule: constant, 1 - λ or λ, of a named control variable
     std::string task;         // which rank task runs it (section 8)
 };
 
 struct Hamiltonian { std::vector<ProviderUse> providers; };
 ```
+
+λ appears in two rows, in two roles. The Hamiltonian holds the **rule**: a
+provider is weighted by 1 − λ, by λ, or by a constant. The state holds the
+**number** the rule is evaluated at, for example λ = 0.35. In general the
+Hamiltonian is the function U(r; λ, t): its form, and how it depends on λ and
+on time. The state holds the arguments, which change during a run: r, v, the
+box, λ and t. A quick test: if two systems could share it while differing in
+it, it belongs to the state. That is why an exchange of λ between replicas is
+a swap of two numbers between states, while all replicas share one
+Hamiltonian.
 
 Sharing follows from the table:
 - **Temperature replica exchange:** one topology and one Hamiltonian, shared
@@ -141,6 +153,130 @@ Hamiltonian" (pmemd, sander) nor "each system owns everything" (one object per
 system) expresses that without duplication or special cases. Three parts do.
 The Hamiltonian holds polymorphic providers, so it is broadcast with page 2's
 rule for `unique_ptr<Base>` members (a type tag, then the object).
+
+### Control variables: what λ is
+
+**The decision:** is λ one number in the state, or one of several named
+control variables, and where does a λ that changes during the run come from?
+
+In most alchemical simulations λ is fixed for the whole run: it selects one
+potential-energy function. Other methods change it during the run.
+Nonequilibrium switching (Jarzynski's equality, the Crooks fluctuation
+theorem) drives λ from 0 to 1 over a trajectory and records the work.
+Restraints can also depend on λ or on time, for example a restraint that is
+switched on as a ligand vanishes, or a pulling restraint whose centre moves.
+Umbrella sampling uses windows that differ only in a restraint's centre.
+
+```mermaid
+flowchart LR
+    subgraph H["Hamiltonian (shared): U(r; c, t)"]
+        P1["MM, region A<br/>weight 1 − λ_vdw"]
+        P2["restraint d0, k<br/>k(λ_restr)"]
+    end
+    subgraph S["State (per system)"]
+        C["control variables<br/>λ_vdw = 0.4<br/>λ_restr = 1.0<br/>d0 = 3.5 Å"]
+        X["r, v, box, t"]
+    end
+    PR["protocol (ensemble layer)<br/>λ(t), d0(t)"] -->|"sets values each step,<br/>accumulates work"| C
+    S --> H
+```
+
+#### Option A: one λ in the state
+
+```cpp
+struct State {
+    std::vector<double> xyz, vel;
+    Box box;
+    double temperature = 300.0, time = 0.0;
+    double lambda = 0.0;               // the only control variable
+};
+```
+
+**Benefits**
+- The familiar form of sander and pmemd; one number to swap in λ exchange.
+
+**Limitations**
+- Separate schedules for electrostatics and van der Waals, or a restraint
+  switched by its own variable, need special cases.
+- A time-dependent restraint must read the time and carry its own schedule,
+  so the schedule ends up in the Hamiltonian, which should be fixed.
+- Umbrella windows are separate Hamiltonians, so exchanging between them is a
+  Hamiltonian exchange rather than a swap of numbers.
+
+**Performance**
+- No difference from option B in the inner loops: a weight is evaluated once
+  per provider per step.
+
+#### Option B: named control variables in the state; protocols drive them
+
+```cpp
+using ControlId = std::size_t;              // index into the run's list of control names
+
+struct State {
+    std::vector<double> xyz, vel;
+    Box box;
+    double temperature = 300.0, time = 0.0;
+    std::vector<double> control;             // λ_elec, λ_vdw, λ_restr, d0, ... (current values)
+};
+
+struct Weight { WeightKind kind; ControlId var; };   // constant, 1 - c, c, ...
+
+struct HarmonicRestraint {                   // E = k (d - d0)², k in kcal/mol/Å²
+    std::array<int, 2> atoms;
+    ControlId k_scale;                       // k = k_full · c[k_scale]
+    ControlId center;                        // d0 = c[center]
+    double k_full;
+};
+
+struct Protocol {                            // in the ensemble layer, not the Hamiltonian
+    virtual ~Protocol() = default;
+    virtual void advance(State&, double dt) = 0;   // set c(t) for the next step
+};
+
+// Nonequilibrium switching: each λ step adds the work U(r; c_new) - U(r; c_old).
+void LinearSwitch::advance(State& s, double dt) {
+    std::vector<double> c_new = s.control;
+    c_new[lambda] = std::min(1.0, s.control[lambda] + rate * dt);
+    work += energy_at(s, c_new) - energy_at(s, s.control);   // or ∫ dU/dλ dλ
+    s.control = std::move(c_new);
+}
+```
+
+**Benefits**
+- The Hamiltonian stays the fixed function U(r; c, t). The same Hamiltonian
+  serves fixed-λ TI, FEP and MBAR, nonequilibrium switching, and umbrella
+  windows.
+- Separate schedules per energy term (λ_elec, λ_vdw), restraints with their
+  own variable, and moving restraint centres need no special cases.
+- Anything that is exchanged between replicas is a state value: λ exchange,
+  temperature exchange, and replica exchange umbrella sampling are all swaps
+  of numbers between states. This agrees with page 2, which already places
+  restraint and umbrella centres in the state.
+- A schedule λ(t) belongs to a protocol in the ensemble layer, the same place
+  as a thermostat; a time-dependent restraint is a protocol that moves its
+  control variable.
+
+**Limitations**
+- The input must name the control variables and say which provider or
+  restraint reads which (section 9).
+- MBAR then needs a schedule in several variables (one point per window of
+  the joint schedule), which the analysis must accept.
+
+**Performance**
+- A short vector per state; weights and restraint parameters are evaluated
+  once per provider per step, outside the inner loops.
+- Nonequilibrium work needs the energy at the new and old control values, or
+  dU/dλ, on each λ step. With per-provider energies (section 4), that is a
+  recombination for weighted providers, not a second force evaluation.
+
+#### Suggested choice: option B
+
+**Why:** it keeps the line between the Hamiltonian and the state clean. The
+Hamiltonian is the function, the state is its arguments, and anything that
+changes during a run or differs between replicas is an argument. It costs
+nothing in the kernels, and it covers nonequilibrium methods and
+time-dependent restraints without making the Hamiltonian mutable. Option A is
+option B with one control variable.
 
 ## 2. Alchemical end states
 
@@ -315,6 +451,180 @@ costs little when the data structures are first designed, and it keeps open
 the consistent-ensemble transformation graphs. A plain two-state
 transformation is then just a graph with one edge.
 
+### Parameter-interpolated end states (PITI)
+
+**The decision:** how is a transformation expressed when the MM
+*parameters*, not the energies, depend on λ?
+
+Option B above mixes energies: U(r; λ) = (1 − λ) U(r; p0) + λ U(r; p1), where
+p0 and p1 are the two sets of MM parameters. Parameter-interpolated
+thermodynamic integration (PITI) makes the parameters functions of λ instead,
+p(λ) = f(λ, p0, p1), and keeps the usual energy, U(r; p(λ)). Often
+f(λ, p0, p1) = (1 − λ) p0 + λ p1, but not always. Amber stores the
+Lennard-Jones Aᵢⱼ and Bᵢⱼ, while one would normally interpolate ε and Rmin
+(or σ), so the stored parameters change non-linearly. For the electrostatic
+energy, Eelec = ½ Σₐ qₐ φₐ, where qₐ is the λ-scaled charge of atom a and φₐ
+the electrostatic potential at atom a. Then dU/dλ = Σₐ φₐ dqₐ/dλ. For MBAR,
+however, the energy at every λ of the schedule would formally need one Ewald
+sum per λ, which is why the electrostatics might be scaled linearly in the
+energy instead, only to ease that on-the-fly analysis. (Operator, 2026-12-02,
+paraphrased.)
+
+PITI needs the gradient of the energy with respect to the parameters, but
+only for the few perturbed atoms and terms, and it must not slow down the
+regular kernels.
+
+```mermaid
+flowchart LR
+    HP["Hamiltonian: parameter path<br/>p0, p1, f per perturbed entry"] -->|"when λ changes:<br/>p(λ), dp/dλ"| PV["state: parameter view<br/>(derived, per system)"]
+    T[("Topology<br/>(read-only)")] --> PV
+    PV --> K["kernels<br/>(unchanged)"]
+    K -->|"forces"| F["integrator"]
+    K -->|"on output steps only:<br/>sums for perturbed terms,<br/>φ at perturbed atoms"| A["dU/dλ and U(λ_k)<br/>for every λ_k"]
+```
+
+#### Option A: one topology per λ window, with interpolated parameters
+
+```cpp
+for (double lam : schedule) {
+    auto top = std::make_shared<Topology>(*base);
+    apply_interpolated_parameters(*top, path, lam);     // p(λ) written into a copy
+    systems.push_back(System{std::move(top), hamiltonian, State{}});
+}
+```
+
+**Benefits**
+- Nothing new in the kernels or the state: each window is an ordinary system.
+
+**Limitations**
+- dU/dλ needs finite differences or a second topology per window.
+- MBAR needs the energy at every λ_k, which means one full evaluation (with
+  its Ewald sum) per λ_k on each output step.
+- Replicas at different λ cannot share a topology, and a λ exchange swaps
+  whole topologies.
+
+**Performance**
+- A topology copy per window, and Nλ energy evaluations per MBAR output step.
+
+#### Option B: a parameter path in the Hamiltonian, a parameter view in the state
+
+The topology gives the perturbed terms their own type entries (a new
+`BondType`, a new LJ type), so no unperturbed term shares them. The
+Hamiltonian holds a **parameter path**: for each perturbed entry, p0 and p1 in
+natural variables (ε and Rmin, k and r0, q) and an interpolation rule. Each
+state holds a **parameter view**: pointers to the type tables and the charges
+that its kernels read. An unperturbed state points at the topology's tables.
+A PITI state points at its own small copy, recomputed from the path whenever
+its λ changes. The view is derived data, like the neighbor list: it is never
+exchanged, because an exchange swaps λ and the view is recomputed.
+
+```cpp
+struct ParameterPath {                      // in the Hamiltonian
+    struct LJEntry { int type; double eps0, rmin0, eps1, rmin1; Interp rule; };
+    std::vector<LJEntry> lj;                 // also bonds, angles, torsions, charges
+    ControlId var;                           // which control variable is λ
+};
+
+struct ParameterView {                      // in the state; derived
+    std::span<const BondType> bond_types;   // topology's tables, or the state's copy
+    std::span<const double>   charges;
+    const LJTable*            lj;
+};
+
+// When λ changes: A = ε R¹², so dA/dλ = R¹² dε/dλ + 12 ε R¹¹ dR/dλ.
+void refresh(ParameterView&, OwnedTables&, const ParameterPath&, double lambda);
+```
+
+**dU/dλ and MBAR from a few sums.** Every Amber term is linear in some
+function of its parameters:
+- Lennard-Jones: E = A/r¹² − B/r⁶ is linear in A and B.
+- Bond: E = k (r − r0)², k in kcal/mol/Å², equals k r² − 2 k r0 r + k r0²,
+  which is linear in (k, k r0, k r0²).
+- Torsion: E = V (1 + cos(nφ − γ)), V in kcal/mol, is linear in V cos γ and
+  V sin γ.
+
+So on output steps the kernels collect a few sums for the perturbed entries
+only: for each perturbed LJ type pair, Σ r⁻¹² and Σ r⁻⁶ over its pairs; for
+each perturbed bond, Σ r² and Σ r. The energy at every λ_k of the schedule,
+and dU/dλ, are then dot products with p(λ_k) and dp/dλ, for any
+interpolation rule, with no further force evaluations. Softcore terms are not
+linear in their parameters and are handled as in option B of this section
+above.
+
+**Electrostatics without one Ewald sum per λ.** Split the charges into the
+unperturbed ones (c) and the m perturbed atoms. Then exactly
+
+E(λ) = E_cc + Σₐ qₐ(λ) φᶜₐ + ½ Σₐ Σ_b qₐ(λ) q_b(λ) G_ab
+
+where φᶜₐ is the potential of the unperturbed charges at perturbed atom a,
+and G is the m × m Ewald interaction matrix of the perturbed atoms (periodic
+images, self term, exclusions). φᶜ is one extra output of the regular PME: the
+reciprocal-space gather of φ uses the same B-splines as the force gather. G is
+small enough to sum directly. So MBAR energies at every λ_k need no extra PME,
+and linear energy scaling is not needed for the analysis. One caveat: φᶜ from
+PME and G from a direct Ewald sum agree only to PME accuracy.
+
+**Specialized kernels without the preprocessor.** The extra outputs are
+compile-time variants of the same kernel, chosen at run time once per step:
+
+```cpp
+enum Extra : unsigned { None = 0, ParamStats = 1, AtomPotential = 2 };
+
+template <class Prec, unsigned Extras>
+void nonbond_kernel(const PairList& pairs, const ParameterView& p,
+                    std::span<const typename Prec::CoordT> xyz,
+                    std::span<typename Prec::AccT> force,
+                    ParamStats* stats, std::span<double> phi) {
+    for (const auto& [i, j] : pairs) {
+        // ... the usual LJ and Coulomb, identical in every variant ...
+        if constexpr (Extras & ParamStats)    { /* stats->add(type_pair(i, j), inv_r12, inv_r6); */ }
+        if constexpr (Extras & AtomPotential) { /* phi[i] += q[j] * erfc(beta * r) / r; */ }
+    }
+}
+
+using Kernel = decltype(&nonbond_kernel<P, None>);
+constexpr std::array<Kernel, 4> variants{
+    &nonbond_kernel<P, 0>, &nonbond_kernel<P, 1>, &nonbond_kernel<P, 2>, &nonbond_kernel<P, 3>};
+```
+
+The pair list is split: the pairs that involve perturbed atoms form a short
+separate list (pmemd keeps its TI region apart in a similar way
+(unverified)). The long list always runs `nonbond_kernel<P, None>`; only the
+short list runs a variant with extras, and only on steps that record dU/dλ or
+MBAR energies.
+
+**Benefits**
+- The topology stays shared and read-only; replicas at different λ share it.
+- Forces use the regular kernels through the parameter view.
+- dU/dλ and the energies at every λ of the schedule come from sums over the
+  perturbed terms, for any interpolation rule, including the electrostatics.
+- The physics of each kernel is written once; `if constexpr` replaces
+  `#ifdef` blocks, as the coding guidelines suggest.
+
+**Limitations**
+- Perturbed terms need their own type entries in the topology.
+- Every kernel family must be able to report its parameter sums for a
+  selection of terms, and PME must be able to return φ at selected atoms.
+- Each extra flag doubles the kernel instances per precision policy, so the
+  set of flags must stay small.
+
+**Performance**
+- The regular kernels are untouched: the `None` instance compiles to the plain
+  kernel, and the long pair list never tests "is this pair perturbed?", which
+  would cause branch divergence on GPUs.
+- The extras run on output steps only, on the short list, for the m perturbed
+  atoms: a small cost next to a step.
+- A PITI state's own type tables are small (hundreds of entries); its own
+  charge array costs n doubles.
+
+#### Suggested choice: option B
+
+**Why:** it adds PITI without touching the regular kernels. The topology
+stays shared, the Hamiltonian stays a fixed function (the path), and the state
+carries only λ and a derived view, as the control-variable rule in section 1
+asks. Its sums make dU/dλ and MBAR cheap for any interpolation rule, which is
+exactly where option A is expensive.
+
 ## 3. What QM/MM changes
 
 QM/MM adds three things that MM-only multi-system runs never meet.
@@ -426,6 +736,9 @@ structures above and from every force provider.
 | TI | dE/dλ every step | per-provider energies plus softcore derivatives (section 2) |
 | FEP, MBAR | energies at other λ values, **no forces** | an energy-only path in every provider; per-provider energies recombined, softcore terms re-evaluated |
 | Temperature replica exchange | exchanges swap temperatures | temperature is state |
+| Nonequilibrium switching (Jarzynski, Crooks) | λ (or another control variable) changed every step; the work recorded | a protocol in the ensemble layer sets the control values (section 1); energies at the old and new values, or dU/dλ, recombined from per-provider energies |
+| Umbrella sampling, replica exchange umbrella sampling | windows differ only in a restraint centre; exchanges swap windows | restraint centres are control variables in the state (section 1) |
+| PITI | dU/dλ through dp/dλ; energies at every λ for MBAR | parameter sums for the perturbed terms and φ at the perturbed atoms, on output steps only (section 2) |
 
 ```cpp
 struct Evaluation {
@@ -770,7 +1083,9 @@ structure, so the engine has one code path.
 - [Page 2, data structures](02-data-structures.md): systems are objects; the
   topology and the Hamiltonian are shared read-only through
   `shared_ptr<const ...>`; the plan and the Hamiltonian's polymorphic
-  providers are broadcast with the member visitor and the pointer rules.
+  providers are broadcast with the member visitor and the pointer rules. The
+  control variables and a PITI parameter view are state; perturbed terms get
+  their own type entries in page 2's per-term tables.
 - [Page 3, files, input and Python](03-files-input-python.md): the file
   formats and the Python interface; the input-format part moves here.
 - [Page 5, plugins](05-plugins-mpi-and-library-versions.md): a provider
