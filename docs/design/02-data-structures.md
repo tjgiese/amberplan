@@ -14,7 +14,7 @@
 > - The engine places link atoms.
 >
 > **Approved on 2026-12-02 and carried over:** interleaved coordinates
-> (section 2, which gains one option), one vector per term of small structs
+> (section 2, which gains one option), one vector per term of small [structs](CPP_WORDS.md#struct-and-class)
 > (section 3), members listed once for MPI (section 12), public data for
 > passive structs (section 14).
 
@@ -23,7 +23,7 @@
 3. [How the topology is organized](#3-topology-and-parameters)
 4. [Control variables: what λ is](#4-control-variables-what-λ-is)
 5. [Where the parameters actually used live](#5-where-the-parameters-actually-used-live)
-6. [How builders work together](#6-how-builders-work-together)
+6. [How parameter builders work together](#6-how-parameter-builders-work-together)
 7. [End states that differ in atoms](#7-end-states-that-differ-in-atoms)
 8. [Parameter-interpolated end states (PITI)](#8-parameter-interpolated-end-states-piti)
 9. [Particles that QM/MM adds or treats differently](#9-particles-that-qmmm-adds-or-treats-differently)
@@ -38,11 +38,22 @@ listing.
 
 Each option has **Benefits**, **Limitations** and **Performance** lists, and
 each decision ends with a **suggested choice** for discussion. Code samples
-are modern C++ (C++20): data in standard containers, owning pointers as smart
-pointers, raw pointers and handles only at the MPI and plugin C interfaces,
-and no `new`. The samples in sections 1–14 are illustrations, simplified to
-show one idea. The tentative design at the bottom is the exception: it is
+are modern C++ (C++20): data in standard [containers](CPP_WORDS.md#container),
+[owning pointers](CPP_WORDS.md#owning-pointer) (smart pointers),
+[raw pointers](CPP_WORDS.md#raw-pointer) and [handles](CPP_WORDS.md#handle) only at the MPI and
+plugin C interfaces, and no manual allocation (`new`). The samples in
+sections 1–14 are illustrations, simplified to show one idea. The tentative design at the bottom is the exception: it is
 proposed code, complete enough for the later pages to build on.
+
+**C++ words used on this page,** each defined on the
+[C++ words page](CPP_WORDS.md): [base class](CPP_WORDS.md#base-class), [const](CPP_WORDS.md#const),
+[container](CPP_WORDS.md#container), [handle](CPP_WORDS.md#handle), [invariant](CPP_WORDS.md#invariant),
+[owning pointer](CPP_WORDS.md#owning-pointer), [polymorphic](CPP_WORDS.md#polymorphic),
+[raw pointer](CPP_WORDS.md#raw-pointer), [reference](CPP_WORDS.md#reference),
+[serialization](CPP_WORDS.md#serialization), [span](CPP_WORDS.md#span),
+[struct and class](CPP_WORDS.md#struct-and-class), [template](CPP_WORDS.md#template),
+[trivially copyable](CPP_WORDS.md#trivially-copyable), [view](CPP_WORDS.md#view),
+[virtual call](CPP_WORDS.md#virtual-call), [virtual function](CPP_WORDS.md#virtual-function).
 
 ## Introduction
 
@@ -72,7 +83,7 @@ different rank groups.
 In C++ a system is an object, so nothing forces one system per rank. The
 design proposed here separates three things: the **topology** (the input as
 read: what the molecule is), the **Hamiltonian** (how its energy is computed,
-including the MM parameters actually used, which **builders** derive from the
+including the MM parameters actually used, which **parameter builders** derive from the
 topology once at setup), and the **state** (where the system is now:
 coordinates, velocities, box, temperature, the values of λ and the other
 control variables). Most decisions on this page follow from that split:
@@ -89,7 +100,7 @@ flowchart TB
     subgraph shared["Stored once, read-only during the run"]
         T["Topology<br/>(the input as read)"]
         subgraph H["Hamiltonian"]
-            B["builders<br/>(the recipe:<br/>QM region, end states,<br/>REST2, PITI path)"]
+            B["parameter builders<br/>(the recipe:<br/>QM region, end states,<br/>REST2, PITI path)"]
             M["MM Hamiltonian parameters<br/>(their output: term blocks,<br/>charge sets)"]
             P["force providers<br/>with weights"]
         end
@@ -107,6 +118,67 @@ flowchart TB
     PR["protocol<br/>(ensemble layer)"] -->|"sets λ(t)"| S0
     S0 <-->|"exchange: swap T or λ"| S1
 ```
+
+### Two kinds of components: parameter builders and force providers
+
+This page uses two words for two different jobs. Neither is an Amber term, so
+here is what each one means.
+
+**A force provider** is one piece of code that
+computes an energy and its forces for one part of the model. Examples: the MM
+kernels (bonded terms, nonbonded pairs, PME), a QM program such as DFTB+
+called through the plugin interface, or an ML potential. Every force provider is
+called the same way: the engine hands it the current coordinates and box
+(from the state) and a place to write its results, and the force provider writes its
+energy and adds its forces there. The Hamiltonian holds a list of force providers,
+each with the atoms or terms it acts on and a weight (a constant, 1 − λ, or
+λ). At every step the engine calls each force provider on that list and adds up
+their weighted energies and forces.
+
+The purpose is to separate *what computes an energy* from *what uses it*. The
+integrator, the thermostat, replica exchange and the free-energy output see
+only the summed energy and forces, plus the energy of each force provider for TI and
+MBAR. They never need to know whether a force came from MM, QM or ML. That is
+what lets QM/MM, MM → QM/MM and ML/MM runs be assembled from the same parts,
+and lets a new QM or ML package be added without changing the integrator. In
+sander terms: `force()` calls the bonded routines, the Ewald routines and the
+QM/MM routine one after the other, in an order written into the code. A
+force provider is one of those routines made into a separate unit that is called
+the same way as all the others. Which force providers run, and with which weights,
+comes from the input instead of being written into `force()`.
+
+**A parameter builder** runs once, at setup, before the first step, and never computes
+an energy. It reads the topology and decides which MM terms and charges are
+actually used. For example, the QM-region parameter builder marks the bonds, angles and
+dihedrals inside the QM region as replaced by QM, and makes a set of charges
+with the region's charges zeroed. The parameter builders' output is the **MM
+Hamiltonian parameters**, which the MM force providers then compute with. In sander
+terms, a parameter builder does what sander's QM/MM setup does when it edits the prmtop
+data in memory after reading it. Here the topology stays as read, and the
+edits are stored separately in the Hamiltonian, where they also remain as a
+record of what changed (sections 5 and 6).
+
+Every parameter builder produces MM Hamiltonian parameters and nothing else:
+which terms are kept or replaced, which charges, which parameters are changed
+or interpolated (PITI). It never places atoms; the structure comes from
+tleap, before the run, and the engine places link atoms during the run. What
+a QM or ML force provider needs (its atoms, its link-atom rule, its
+embedding) is written into the Hamiltonian directly from the input, not by a
+parameter builder.
+
+| | Parameter builder | Force provider |
+|-|---------|----------|
+| When it runs | once, at setup | at every energy evaluation (every step) |
+| What it reads | the topology | the state (coordinates, box), and the MM Hamiltonian parameters or its own atoms |
+| What it produces | the MM Hamiltonian parameters | an energy and forces |
+| Examples | QM-region parameter builder, alchemical end-state parameter builder, [REST2 scaling](METHODS.md#rest2), [PITI](METHODS.md#piti) path | the MM kernels, a QM plugin, an ML plugin |
+
+In the code, `ParameterBuilder` and `ForceProvider` are each a C++
+[base class](CPP_WORDS.md#base-class): a list
+of functions that every parameter builder (or every force provider) must supply, so the engine
+can call any of them the same way. `ForceProviderUse` is one entry in the
+Hamiltonian's list: which force provider, on which atoms or term blocks, at which
+weight. The tentative design at the bottom of this page shows all three.
 
 ### The use case these choices serve
 
@@ -182,7 +254,7 @@ for (double T : {300.0, 310.0, 321.0, 332.0})
 ```
 
 **Benefits**
-- The type system documents the split. `const Topology` can't be changed by
+- The type system documents the split. A [`const`](CPP_WORDS.md#const) `Topology` can't be changed by
   a kernel by accident.
 - An exchange swaps a few numbers between states (T or λ), never the
   topology.
@@ -201,7 +273,7 @@ for (double T : {300.0, 310.0, 321.0, 332.0})
 | Part | Holds | Changes during the run? | Shared between systems? |
 |------|-------|------------------------|-------------------------|
 | **Topology** | the input as read: every particle (real atoms and virtual sites), names, atomic numbers, masses, charges, types, bonded terms, MM parameters, exclusions, molecules, named selections ("ligand", "QM water", each ligand of a transformation graph) | no; after setup it is the record of the input | yes, when the input is the same |
-| **Hamiltonian** | the **builders** (the recipe: QM regions, alchemical end states, REST2 scaling, PITI paths) and the **MM Hamiltonian parameters** they produce (the term lists and charges the MM kernels actually use); the force providers (which method acts on which selection, and with which weight of which control variable); restraints; the QM/MM coupling (embedding, link atoms); the control variables it declares | no (built once at setup; regions are fixed, decided) | yes, when the energy model is the same |
+| **Hamiltonian** | the **parameter builders** (the recipe: QM regions, alchemical end states, REST2 scaling, PITI paths) and the **MM Hamiltonian parameters** they produce (the term lists and charges the MM kernels actually use); the force providers (which method acts on which selection, and with which weight of which control variable); restraints; the QM/MM coupling (embedding, link atoms); the control variables it declares | no (built once at setup; regions are fixed, decided) | yes, when the energy model is the same |
 | **State** | coordinates, velocities, box, temperature, time, the current values of the control variables (λ, …), evaluation results; derived: neighbor list, parameter view | yes | never |
 
 ```cpp
@@ -212,18 +284,28 @@ struct System {
 };
 
 struct Hamiltonian {
-    std::vector<std::unique_ptr<Builder>> builders;   // the recipe (sections 5 and 6)
-    std::shared_ptr<const MmParameters>   mm;         // their output: the MM Hamiltonian parameters
-    std::vector<ProviderUse>              providers;  // who computes what, at which weight
-    std::vector<ControlVariable>          controls;   // the control variables it declares (section 4)
+    std::vector<std::unique_ptr<ParameterBuilder>> parameter_builders; // the recipe (sections 5 and 6)
+    std::shared_ptr<const MmParameters>            mm;                 // their output: the MM Hamiltonian parameters
+    std::vector<ForceProviderUse>                  force_providers;    // who computes what; each has a Weight: a constant, 1 − λ or λ
+    std::vector<ControlVariable>                   controls;           // declares that λ exists, by name (section 4)
+};
+
+struct State {
+    // coordinates, velocities, box, temperature, time, ...
+    std::vector<double> control;     // the current value of each declared control variable, e.g. λ = 0.35
 };
 ```
 
-λ appears in two parts, in two roles. The Hamiltonian holds the **rule**: a
-provider is weighted by 1 − λ, by λ, or by a constant, and the Hamiltonian
-declares which control variables exist. The state holds the **number** the
-rule is evaluated at, for example λ = 0.35. In general the Hamiltonian is the
-function U(r; λ, t): its form, its parameters, and how it depends on λ and on
+λ appears in two parts, in two roles. The Hamiltonian holds the **rule**, in
+two members: `controls` declares that a control variable named λ exists (one
+`ControlVariable`, section 4), and the `Weight` in each entry of
+`force_providers` says whether that force provider is weighted by 1 − λ, by
+λ, or by a constant. The state holds the **number** the rule is evaluated at,
+in `control`: for example λ = 0.35. A force provider never stores λ; at each
+evaluation the engine computes the force provider's weight from the value in
+the state.
+
+In general the Hamiltonian is the function U(r; λ, t): its form, its parameters, and how it depends on λ and on
 time. The state holds the arguments, which change during a run: r, v, the box,
 λ and t. A quick test: if two systems could share it while differing in it, it
 belongs to the state. That is why an exchange of λ between replicas is a swap
@@ -234,16 +316,16 @@ Sharing follows from the table:
   by all systems.
 - **Hamiltonian replica exchange with changed parameters or restraints
   (REST2 included):** one topology; one Hamiltonian per distinct set of
-  parameters, each with its own builders' output.
-- **MM → QM/MM:** one topology, and one Hamiltonian (weighted providers) or
+  parameters, each with its own parameter builders' output.
+- **MM → QM/MM:** one topology, and one Hamiltonian (weighted force providers) or
   two (one per end state).
 
 **Benefits**
 - The model can change without the molecule changing, which is what MM → QM/MM
   and ML/MM transformations need.
 - The Hamiltonian contains the parameters of the Hamiltonian: what the kernels
-  compute with sits next to the providers that use it.
-- The topology stays the input as read. What a builder changed is stored once
+  compute with sits next to the force providers that use it.
+- The topology stays the input as read. What a parameter builder changed is stored once
   in the Hamiltonian, so it is computed once and stays on record (section 5).
 - Each part is shared exactly as far as it is the same, through
   `shared_ptr<const ...>`.
@@ -251,19 +333,20 @@ Sharing follows from the table:
   of "topology" intact.
 
 **Limitations**
-- One more object for kernels and plugins. In practice a provider receives the
+- One more object for kernels and plugins. In practice a force provider receives the
   topology and the MM Hamiltonian parameters once at setup, and the state
   every step; the Hamiltonian is what calls it.
 - The MM parameters exist twice: as read, in the topology, and as used, in the
   Hamiltonian.
 
 **Performance**
-- The Hamiltonian is walked once per step (a few providers), through virtual
-  calls at the orchestration level. The inner loops are inside each provider
-  and see only spans of contiguous data.
+- The Hamiltonian is walked once per step (a few force providers), through
+  [virtual calls](CPP_WORDS.md#virtual-call) at the orchestration level. The inner
+  loops are inside each force provider and see only [spans](CPP_WORDS.md#span) of
+  contiguous data.
 - The MM Hamiltonian parameters are a second copy of the bonded terms and
   charges: on the order of 10 MB for 100 000 atoms, per distinct set of
-  parameters, shared by every system that uses it. Builders run once, so
+  parameters, shared by every system that uses it. Parameter builders run once, so
   after setup the topology is only a record of the input; its parameter
   arrays could be released, or shared with a plain-MM Hamiltonian. That is a
   memory detail, not a design point.
@@ -375,7 +458,7 @@ extern "C" void plugin_set_coordinates(const double* xyz, int natom);
 ```
 
 Local raw pointers like `r` and `f` above are not owners: the vectors still
-own the memory. They are views that give the compiler the simplest possible
+own the memory. They are [views](CPP_WORDS.md#view) that give the compiler the simplest possible
 loop. A `std::span` does the same job with a length attached.
 
 **Benefits**
@@ -572,7 +655,7 @@ double bond_energy(const Topology& top, std::span<const double> xyz) {
 - A bond is one object. It can't be half-added, and sorting or selecting
   bonds (for example those inside a QM region) is one standard algorithm.
 - Self-documenting: names, types, and the energy formula next to the data.
-- `Bond` and `BondType` are trivially copyable, so vectors of them can cross
+- `Bond` and `BondType` are [trivially copyable](CPP_WORDS.md#trivially-copyable), so vectors of them can cross
   MPI or a C interface as raw bytes.
 
 **Limitations**
@@ -622,6 +705,32 @@ flowchart LR
     S --> H
 ```
 
+This section uses three words that are easy to confuse: control variable,
+control value and weight. With λ_vdw = 0.4 as the example:
+
+| | What it is | Where it lives | Example |
+|-|-----------|----------------|---------|
+| **Control variable** | a named quantity that the Hamiltonian declares; it has no value there | Hamiltonian (`ControlVariable`) | λ_vdw |
+| **Control value** | the number that the control variable has now, in one system | state (`State::control`) | λ_vdw = 0.4 |
+| **Weight** | the factor that multiplies one force provider's energy and forces | computed from a control value by a rule stored in the Hamiltonian (`Weight`) | region A: 1 − λ_vdw = 0.6; region B: λ_vdw = 0.4 |
+
+The state stores control values, not weights, for three reasons:
+- **One control variable sets several weights.** λ = 0.4 gives 0.6 to one end
+  state and 0.4 to the other. If the state stored weights, every λ exchange
+  would swap several numbers that must stay consistent; with control values,
+  an exchange swaps one number.
+- **Control variables also set things that are not weights:** a restraint's
+  force constant or centre, the interpolated parameters of
+  [PITI](METHODS.md#piti), and softcore, which uses λ inside the pair
+  potential. None of these is a factor in front of an energy.
+- **TI needs dU/dλ.** The rule in the Hamiltonian says how each weight depends
+  on λ (dw/dλ = −1 or +1); a stored weight alone would not. How the engine
+  uses the rule is shown after the suggested choice
+  ([in practice](#in-practice-how-the-engine-computes-weights-and-their-derivatives)).
+
+So a weight is derived: at every evaluation the engine computes each force
+provider's weight from the current control values.
+
 ### Option A: one λ in the state
 
 ```cpp
@@ -646,7 +755,7 @@ struct State {
 
 **Performance**
 - No difference from option B in the inner loops: a weight is evaluated once
-  per provider per step.
+  per force provider per step.
 
 ### Option B: named control variables, declared by the Hamiltonian, valued in the state
 
@@ -660,7 +769,7 @@ struct State {
     std::vector<double> control;             // current values, one per declared variable
 };
 
-struct Weight { WeightKind kind; ControlId var; };   // constant, 1 - c, c, vanished
+struct Weight { WeightKind kind; ControlId var; double c; };   // w = c, c·(1 − λ) or c·λ
 
 struct HarmonicRestraint {                   // E = k (d - d0)², k in kcal/mol/Å²
     std::array<int, 2> atoms;
@@ -676,7 +785,7 @@ struct Protocol {                            // in the ensemble layer, not the H
 ```
 
 The Hamiltonian declares which control variables exist and holds every rule
-that reads them (provider weights, restraint parameters, PITI paths). The
+that reads them (force provider weights, restraint parameters, PITI paths). The
 state holds their current values. A protocol in the ensemble layer (the
 thermostats, barostats and ensembles page) changes the values during the run
 and adds up the nonequilibrium work.
@@ -694,14 +803,14 @@ and adds up the nonequilibrium work.
   as a thermostat.
 
 **Limitations**
-- The input must name the control variables and say which provider or
+- The input must name the control variables and say which force provider or
   restraint reads which (the input page).
 - MBAR then needs a schedule in several variables (one point per window of
   the joint schedule), which the analysis must accept.
 
 **Performance**
 - A short vector per state; weights and restraint parameters are evaluated
-  once per provider per step, outside the inner loops.
+  once per force provider per step, outside the inner loops.
 
 ### Suggested choice: option B
 
@@ -711,6 +820,93 @@ changes during a run or differs between replicas is an argument. It costs
 nothing in the kernels, and it covers nonequilibrium methods and
 time-dependent restraints without making the Hamiltonian mutable. Option A is
 option B with one control variable.
+
+### In practice: how the engine computes weights and their derivatives
+
+The total energy is a weighted sum over the force providers, plus the
+restraints:
+
+U(r; c) = Σᵤ wᵤ(c) Uᵤ(r; c) + Σᵣ Eᵣ(r; c)
+
+where wᵤ is the weight of force provider u, Uᵤ its unweighted energy, and c
+the control values. By the product rule, the derivative with respect to one
+control variable c_k is
+
+∂U/∂c_k = Σᵤ [ (∂wᵤ/∂c_k) Uᵤ + wᵤ (∂Uᵤ/∂c_k) ] + Σᵣ ∂Eᵣ/∂c_k
+
+**This is not limited to a linear mixture of force providers,** because Uᵤ
+may itself depend on c. Softcore is the common case. Amber's softcore TI
+uses U = (1 − λ) U₀(r; λ) + λ U₁(r; λ): the end states are mixed linearly,
+and the softcore pair potential inside U₀ and U₁ depends on λ as well. Here
+the weights carry the linear part (1 − λ and λ), and the force provider
+carries the rest: its kernels read λ from the state and compute ∂Uᵤ/∂λ for
+the softcore pairs. A force provider may also take all of the λ dependence
+itself, with a constant weight of 1, so any U(r; c) fits. The weights only
+handle the common linear part outside the force providers, where it costs
+nothing.
+
+Each term has one owner, and so one function that computes it:
+
+| Term | Computed by | When it is not zero |
+|------|-------------|---------------------|
+| (∂wᵤ/∂c_k) Uᵤ | the engine's evaluation loop: `Weight::derivative` times the energy the force provider returns | the weight reads c_k (1 − λ or λ) |
+| wᵤ (∂Uᵤ/∂c_k) | the force provider, inside its own kernels; it reads c_k from `State::control`, at the index its softcore pair rule (`PairRule::var`) or PITI path names, and adds the weighted value to the evaluation | λ enters the energy itself: softcore pairs, PITI parameters |
+| ∂Eᵣ/∂c_k | the restraint, which knows its own formula | the restraint's force constant or centre reads c_k |
+
+`Weight` is a small struct with two functions. The engine's evaluation loop
+calls them once per force provider per evaluation:
+
+```cpp
+enum class WeightKind : std::uint8_t { Constant, OneMinus, Linear };
+
+struct Weight {                                    // w(c) for one force provider; in the Hamiltonian
+    WeightKind kind = WeightKind::Constant;
+    ControlId  var  = 0;                           // the control variable it reads (not for Constant)
+    double     c    = 1.0;                         // a constant factor; −1 subtracts (ONIOM)
+
+    double value(std::span<const double> control) const {        // w at the given control values
+        if (kind == WeightKind::OneMinus) return c * (1.0 - control[var]);
+        if (kind == WeightKind::Linear)   return c * control[var];
+        return c;                                                 // Constant
+    }
+    double derivative(std::span<const double> control) const {   // ∂w/∂c[var] at the same values
+        if (kind == WeightKind::OneMinus) return -c;              // (control is unused by these kinds;
+        if (kind == WeightKind::Linear)   return  c;              //  a non-linear kind would read it)
+        return 0.0;                                               // Constant
+    }
+};
+
+// The engine's evaluation loop. The integrator calls it once per step; Monte Carlo
+// moves, exchanges and MBAR output steps call it too.
+void evaluate(const Hamiltonian& h, const State& s, Request req, Evaluation& out) {
+    out.reset();                                   // zero the energy, forces and dU_dc
+    for (std::size_t u = 0; u < h.force_providers.size(); ++u) {
+        const ForceProviderUse& use = h.force_providers[u];
+        const double w  = use.weight.value(s.control);
+        const double Uu = use.force_provider->evaluate(s, req, out, w);
+            // adds w·Fᵤ to out.force and w·∂Uᵤ/∂c to out.dU_dc; returns the unweighted Uᵤ
+        out.force_provider_energy[u] = Uu;         // kept for FEP and MBAR
+        out.energy += w * Uu;
+        if (use.weight.kind != WeightKind::Constant)
+            out.dU_dc[use.weight.var] += use.weight.derivative(s.control) * Uu;   // the chain rule
+    }
+    for (const auto& r : h.restraints)
+        r->evaluate(s, out);                       // adds its energy, forces and ∂E/∂c
+}
+```
+
+- **Why a struct with a test on `kind`, not a [base class](CPP_WORDS.md#base-class):**
+  there are three kinds, the functions are called once per force provider per
+  step, and the struct stays [trivially copyable](CPP_WORDS.md#trivially-copyable),
+  so it is broadcast as bytes. A non-linear schedule (for example a smoothstep
+  in λ) would be one more kind, with one more line in each function.
+- **A force provider whose weight is 0 is still called for its energy,**
+  because (∂w/∂λ) Uᵤ is not zero. It may skip its forces, which would be
+  multiplied by 0.
+- **TI** reads `dU_dc[k]` directly. **FEP and MBAR** need the energy at other
+  control values c′. For force providers without softcore or PITI, that is
+  Σᵤ wᵤ(c′) Uᵤ, from the stored `force_provider_energy` and `Weight::value`
+  called with c′, with no new evaluation.
 
 ## 5. Where the parameters actually used live
 
@@ -723,7 +919,8 @@ Several use cases change the MM parameters without changing the particles:
   charges are zeroed, and near link atoms some boundary charge is
   redistributed);
 - **an alchemical end state** changes the terms and charges of its region;
-- **REST2** scales the dihedrals and charges of a "hot" region;
+- **REST2** scales the dihedrals, Lennard-Jones well depths and charges of a
+  "hot" region;
 - **PITI** makes some parameters functions of λ (section 8).
 
 Today, sander turns on QM/MM by **editing the topology in memory** after it
@@ -744,9 +941,9 @@ flowchart TB
     end
     subgraph PROPOSED["option C: the topology as read; the parameters built"]
         T[("Topology<br/>the prmtop as read,<br/>never edited")]
-        T --> B["MM parameter builder<br/>(once, at setup)"]
+        T --> B["parameter builder<br/>for the QM region<br/>(once, at setup)"]
         B --> V["MM Hamiltonian parameters:<br/>block 0: terms both end states compute<br/>block 1: terms the QM replaces<br/>charge sets: q as read, q′ with L zeroed"]
-        V --> Q["QM provider:<br/>L atoms + link atoms,<br/>embedding charges"]
+        V --> Q["QM force provider:<br/>L atoms + link atoms,<br/>embedding charges"]
     end
 ```
 
@@ -760,7 +957,7 @@ What the QM/MM edit does, written as data:
 | Lennard-Jones between the region and its environment kept | nothing | — |
 | boundary charge redistribution (link atoms) | the values of a few MM charges | the same second charge set |
 
-So the edit is two kinds of data: **which terms** a provider evaluates, and
+So the edit is two kinds of data: **which terms** a force provider evaluates, and
 **which charges** its electrostatics sees. Neither is a property of the
 molecule. Both belong to the Hamiltonian.
 
@@ -819,10 +1016,11 @@ for (const Bond& b : top.bonds) {
   unrolling. On GPUs, threads of one warp take different branches near the QM
   region.
 
-### Option C: builders write the MM Hamiltonian parameters, stored in the Hamiltonian
+### Option C: parameter builders write the MM Hamiltonian parameters, stored in the Hamiltonian
 
-The **MM parameter builder** reads the topology once at setup, together with
-what each provider declares it replaces, and writes the **MM Hamiltonian
+A **parameter builder**, here the one for the QM region, reads the topology
+once at setup, together with
+what each force provider declares it replaces, and writes the **MM Hamiltonian
 parameters**: the term lists and charge sets the MM kernels loop over. The
 result is stored in the Hamiltonian. For plain MM it equals what was read.
 
@@ -842,7 +1040,7 @@ void bond_kernel(std::span<const Bond> bonds, std::span<const BondType> types,
                  double& energy);                        // one plain loop, for every block
 ```
 
-With several builders (a QM region and a REST2 region, say), the builders
+With several parameter builders (a QM region and a REST2 region, say), the parameter builders
 annotate and one compile step writes the blocks (section 6).
 
 What the blocks are and aren't:
@@ -855,7 +1053,7 @@ What the blocks are and aren't:
   coordinate array and the charge arrays' indexing are the same in both end
   states, so the nonbonded pair list, built from coordinates, serves both.
 - **Forces need no un-sorting.** Every kernel adds into the force array by
-  atom index, so the forces of both end states and of the QM provider add up
+  atom index, so the forces of both end states and of the QM force provider add up
   directly.
 - **The record.** Block 1 is the record of what the QM replaced; block 0 is
   what the two end states share. Neither is found by comparing topologies.
@@ -864,7 +1062,7 @@ What the blocks are and aren't:
 - One topology, the input as read, as section 1 requires.
 - The kernels loop over plain contiguous lists, so vectorization, unrolling
   and GPU coalescing are those of plain MM.
-- The builder is kept (the recipe), so each rank rebuilds the parameters, a
+- The parameter builder is kept (the recipe), so each rank rebuilds the parameters, a
   restart rebuilds them, and the output can say how they were made.
 - The changed parameters live in the Hamiltonian, not where the input is, so
   they can't be mistaken for the molecule.
@@ -889,20 +1087,20 @@ What the blocks are and aren't:
 
 ```cpp
 // The QM/MM end state's MM part = E_MM(everything) - E_MM(terms the QM replaces)
-h.providers.push_back({mm_kernels(),      all, Weight::constant(+1)});
-h.providers.push_back({mm_kernels(),      L,   Weight::constant(-1)});   // the replaced terms
-h.providers.push_back({qm_plugin("dftb"), L,   Weight::constant(+1)});
+h.force_providers.push_back({mm_kernels(),      all, Weight::constant(+1)});
+h.force_providers.push_back({mm_kernels(),      L,   Weight::constant(-1)});   // the replaced terms
+h.force_providers.push_back({qm_plugin("dftb"), L,   Weight::constant(+1)});
 ```
 
 This is the subtractive (ONIOM) composition of the QM and ML regions page.
 
 **Benefits**
-- The main MM provider never sees a changed parameter.
+- The main MM force provider never sees a changed parameter.
 - The replaced MM energy is an explicit number, useful for debugging.
 
 **Limitations**
-- The second provider still needs a list of the replaced terms (option C), so
-  the builder isn't avoided, only moved.
+- The second force provider still needs a list of the replaced terms (option C), so
+  the parameter builder isn't avoided, only moved.
 - Large terms (the region's internal electrostatics and 1-4 terms) are
   computed and then subtracted. With fixed-point GPU accumulators, the
   cancellation costs precision.
@@ -932,7 +1130,7 @@ and the two charge sets in one PME pass are on the PME page.
 and C have the same inner loops, and with the shared work assigned once, the
 same step cost. Performance doesn't decide between them. What decides is where
 the result lives:
-- In option C, the topology stays the input as read, and the builders' output
+- In option C, the topology stays the input as read, and the parameter builders' output
   is stored in the Hamiltonian, where the parameters of the Hamiltonian
   belong. The replaced block records what the QM replaced, and every rank
   derives the same blocks from the same recipe.
@@ -944,60 +1142,62 @@ same lists and loses precision to cancellation. An edited topology is still
 useful as an exported file, for checking against sander: written on request,
 clearly named, and never read back as the system.
 
-## 6. How builders work together
+## 6. How parameter builders work together
 
-**The decision:** when a Hamiltonian has several builders, and some of them
+**The decision:** when a Hamiltonian has several parameter builders, and some of them
 remove terms, how does each one see the work of the others?
 
 The operator's point (2026-12-04): "One can't naively chain them together if
 they literally removed/erased terms such that the output shape was different
 than the input. The subsequent builders/providers would be seeing an effective
-topology with an unexpected size."
+topology with an unexpected size." (Note added later: these pages had not
+yet explained what a force provider is; the point is about parameter builders, the setup
+step.)
 
-An example: a QM/MM builder removes the k bonded terms inside a QM region, so
-the dihedral list shrinks and every later dihedral moves. A REST2 builder that
+An example: a QM/MM parameter builder removes the k bonded terms inside a QM region, so
+the dihedral list shrinks and every later dihedral moves. A REST2 parameter builder that
 runs next selects the dihedrals of its hot region by their positions in the
 topology's list. On the shrunken list those positions point at other terms.
 
 ```mermaid
 flowchart LR
     T[("Topology<br/>(index space never changes)")]
-    T --> B1["QM/MM builder:<br/>tags 'replaced by QM 0',<br/>charge set q′"]
-    T --> B2["REST2 builder:<br/>tags 'hot', scaled<br/>dihedral types"]
-    T --> B3["alchemical builder:<br/>tags 'region A', 'region B'"]
+    T --> B1["QM/MM parameter builder:<br/>tags 'replaced by QM 0',<br/>charge set q′"]
+    T --> B2["REST2 parameter builder:<br/>tags 'hot', scaled<br/>dihedral types"]
+    T --> B3["alchemical parameter builder:<br/>tags 'region A', 'region B'"]
     B1 & B2 & B3 --> AN["annotations<br/>(one tag set per term)"]
     AN --> CO["compile once:<br/>group terms by tag set,<br/>detect conflicts"]
     CO --> MM["MM Hamiltonian parameters<br/>(contiguous blocks)"]
 ```
 
-### Option A: builders annotate; one compile step writes the parameters
+### Option A: parameter builders annotate; one compile step writes the parameters
 
-No builder resizes anything. Each works in the topology's index space: term t
-is term t of the topology and atom a is atom a. A builder writes
+No parameter builder resizes anything. Each works in the topology's index space: term t
+is term t of the topology and atom a is atom a. A parameter builder writes
 **annotations**: tags on terms ("replaced by QM region 0", "region B of edge
 3", "hot"), whole charge sets (the region's charges zeroed), parameter
 overrides (a scaled dihedral type), parameter paths (PITI) and pair rules
-(pairs left out of the shared list). The MM parameter builder runs last: it
+(pairs left out of the shared list). The **compile step** runs last: it
 reads the topology and all annotations and writes the MM Hamiltonian
 parameters, grouping terms with the same tag set into one contiguous block.
 That is the only step that changes a shape.
 
 ```cpp
-struct Tag { BuilderId by; std::uint16_t what; };      // "builder 1: replaced by QM region 0"
+struct Tag { ParameterBuilderId by; std::uint16_t what; };      // "parameter builder 1: replaced by QM region 0"
 
 struct Annotations {                                   // in the topology's index space
     std::vector<TagSet>   bond_tags;                   // one per topology bond; likewise every term kind
-    std::vector<ChargeSet> charge_sets;                // full-length arrays, each naming its builder
+    std::vector<ChargeSet> charge_sets;                // full-length arrays, each naming its parameter builder
     std::vector<Override>  overrides;                  // new parameters for a term or a type
     std::vector<PairRule>  pair_rules;                 // pairs out of the shared list, softcore pairs
 };
 
-struct Builder {
-    virtual ~Builder() = default;
-    virtual void annotate(const Topology&, Annotations&, BuilderId self) const = 0;   // adds, never erases
+struct ParameterBuilder {
+    virtual ~ParameterBuilder() = default;
+    virtual void annotate(const Topology&, Annotations&, ParameterBuilderId self) const = 0;   // adds, never erases
 };
 
-MmParameters compile(const Topology& top, const Annotations& a) {   // the MM parameter builder
+MmParameters compile(const Topology& top, const Annotations& a) {   // the compile step
     MmParameters out;
     for (std::size_t t = 0; t < top.bonds.size(); ++t) {
         check_compatible(a.bond_tags[t]);              // e.g. QM-replaced and REST2-hot: which applies?
@@ -1009,25 +1209,25 @@ MmParameters compile(const Topology& top, const Annotations& a) {   // the MM pa
 ```
 
 **Benefits**
-- Builders don't depend on their order: each reads the topology, never
-  another builder's output. Adding a builder adds tags, nothing else.
+- Parameter builders don't depend on their order: each reads the topology, never
+  another parameter builder's output. Adding a parameter builder adds tags, nothing else.
 - Conflicts are visible: a term with two tags that don't combine is an error
-  at setup, naming the term and both builders, not a wrong energy.
+  at setup, naming the term and both parameter builders, not a wrong energy.
 - The blocks are plain contiguous lists, so the kernels are plain MM loops.
-- The annotations are a record for debugging: which builder changed which
+- The annotations are a record for debugging: which parameter builder changed which
   term, and why. They can be printed, or written to a file next to the
   output.
 
 **Limitations**
-- Every builder must express its change as tags, charge sets, overrides,
+- Every parameter builder must express its change as tags, charge sets, overrides,
   paths or pair rules.
 - The compile step must know how tags combine. The rules are written for each
-  pair of builders that can touch the same term; most pairs never meet.
+  pair of parameter builders that can touch the same term; most pairs never meet.
 - Many tag combinations make many small blocks. Only tagged terms leave
   block 0, so the count stays small in practice.
 
 **Performance**
-- Setup: one pass per builder over the terms it selects, and one compile pass
+- Setup: one pass per parameter builder over the terms it selects, and one compile pass
   over all terms. Once.
 - Run: nothing. The kernels see plain lists.
 - Memory: a small tag set per term while compiling; kept afterwards as the
@@ -1042,13 +1242,13 @@ p = rest2(p, hot, scale);     // positions unchanged, so its selections still ho
 ```
 
 **Benefits**
-- Builders chain directly; every builder sees the topology's shape.
+- Parameter builders chain directly; every parameter builder sees the topology's shape.
 
 **Limitations**
 - The record is lost: a zero force constant doesn't say whether the QM
   replaced the term or the force field set it to zero, and the MM end state
   needs the original values, which must then be kept elsewhere.
-- Order matters when two builders change the same values (scale then
+- Order matters when two parameter builders change the same values (scale then
   override is not override then scale).
 - Not every removal is a zero: pairs inside the QM region must leave the pair
   list, and an exclusion is not a parameter.
@@ -1057,33 +1257,33 @@ p = rest2(p, hot, scale);     // positions unchanged, so its selections still ho
 - Zeroed terms are computed for nothing. The QM region is small, so the waste
   is small.
 
-### Option C: each builder resizes and passes an index map on
+### Option C: each parameter builder resizes and passes an index map on
 
 **Benefits**
-- Each builder's output is compact and final; any edit, including
+- Each parameter builder's output is compact and final; any edit, including
   insertions, is possible.
 
 **Limitations**
-- Every builder translates its selections through every earlier map. A
-  builder that skips this reads the wrong terms, silently.
-- The result depends on the order of the builders.
-- What each builder did is spread over the maps.
+- Every parameter builder translates its selections through every earlier map. A
+  parameter builder that skips this reads the wrong terms, silently.
+- The result depends on the order of the parameter builders.
+- What each parameter builder did is spread over the maps.
 
 **Performance**
-- Setup only: one map per builder, an integer per term.
+- Setup only: one map per parameter builder, an integer per term.
 
-### Option D: a fixed order, each builder with a contract
+### Option D: a fixed order, each parameter builder with a contract
 
 The program fixes the order (alchemical states, then PITI paths, then REST2,
-then QM regions), and each builder states what it may receive.
+then QM regions), and each parameter builder states what it may receive.
 
 **Benefits**
-- Simple for the known cases; each builder's input is known.
+- Simple for the known cases; each parameter builder's input is known.
 
 **Limitations**
-- A new builder needs a slot in the order and a code change.
+- A new parameter builder needs a slot in the order and a code change.
 - Combinations the order didn't foresee are refused or wrong.
-- The builders after a removal still need option B's zeros or option C's
+- The parameter builders after a removal still need option B's zeros or option C's
   maps.
 
 **Performance**
@@ -1091,12 +1291,12 @@ then QM regions), and each builder states what it may receive.
 
 ### Suggested choice: option A
 
-**Why:** in option A no builder erases anything. All builders work in the
+**Why:** in option A no parameter builder erases anything. All parameter builders work in the
 topology's index space, which never changes, and the one change of shape
 happens once, at the end, where conflicts are detected. It also keeps the
-record that the stored output is for: the tags say which builder changed which
+record that the stored output is for: the tags say which parameter builder changed which
 term, which is useful for debugging. Option B loses that record in zeros;
-options C and D make the order of the builders matter.
+options C and D make the order of the parameter builders matter.
 
 ## 7. End states that differ in atoms
 
@@ -1117,7 +1317,7 @@ the λ dependence as usual. Every other end state is a dummy ("vanished")
 state that is independent of λ. Its ligand stays in the system, so its
 positions are tracked, but it does not take part in the transformation.
 
-Whether the end states are then mixed in one system (weights on providers and
+Whether the end states are then mixed in one system (weights on force providers and
 term blocks, pmemd style) or in two systems (multisander style) is a question
 about combining energies, on the energy and plugin page. This section is about
 what the data holds.
@@ -1152,20 +1352,20 @@ flowchart LR
 ### Option B: every end state of the graph in one topology
 
 The topology names each ligand's atoms as a selection. An **alchemical-state
-builder** in the Hamiltonian names the edge: it tags the terms of each end
-state's region, and the providers weight the resulting blocks.
+parameter builder** in the Hamiltonian names the edge: it tags the terms of each end
+state's region, and the force providers weight the resulting blocks.
 
 ```cpp
-struct AlchemicalStateBuilder : Builder {       // one per Hamiltonian
+struct AlchemicalParameterBuilder : ParameterBuilder {   // one per Hamiltonian
     std::vector<std::size_t> end_states;        // selections in the topology: ligand a, b, c, ...
     std::size_t from = 0, to = 1;               // the edge simulated now
-    void annotate(const Topology& top, Annotations& a, BuilderId self) const override {
+    void annotate(const Topology& top, Annotations& a, ParameterBuilderId self) const override {
         for (std::size_t k = 0; k < end_states.size(); ++k)
             tag_terms_involving(top, top.selections[end_states[k]], a,
                                 Tag{self, region_tag(k)});   // region A, region B, or vanished
     }
 };
-// providers: block of region `from` weighted 1 - λ, block of `to` weighted λ,
+// force providers: block of region `from` weighted 1 - λ, block of `to` weighted λ,
 // vanished regions at constant weight with their interactions with the rest off.
 ```
 
@@ -1176,7 +1376,7 @@ struct AlchemicalStateBuilder : Builder {       // one per Hamiltonian
   consistent from edge to edge.
 - Two end states are the special case of a graph with one edge, with the same
   machinery.
-- The topology stays the input as read; the edge is the builder's setting.
+- The topology stays the input as read; the edge is the parameter builder's setting.
 
 **Limitations**
 - The input names the end states and the edge for each run (the input page).
@@ -1213,7 +1413,7 @@ non-linearly (operator, 2026-12-02, paraphrased).
 
 ```mermaid
 flowchart LR
-    HP["Hamiltonian: parameter path<br/>p0, p1, f per perturbed entry<br/>(a builder's output)"] -->|"when λ changes:<br/>p(λ), dp/dλ"| PV["state: parameter view<br/>(derived, per system)"]
+    HP["Hamiltonian: parameter path<br/>p0, p1, f per perturbed entry<br/>(a parameter builder's output)"] -->|"when λ changes:<br/>p(λ), dp/dλ"| PV["state: parameter view<br/>(derived, per system)"]
     M[("MM Hamiltonian parameters<br/>(read-only)")] --> PV
     PV --> K["kernels<br/>(unchanged)"]
 ```
@@ -1241,7 +1441,7 @@ for (double lam : schedule) {
 
 ### Option B: a parameter path in the Hamiltonian, a parameter view in the state
 
-A **PITI builder** gives each perturbed term its own type entry in the MM
+A **PITI parameter builder** gives each perturbed term its own type entry in the MM
 Hamiltonian parameters (an override: a new `BondType`, a new LJ type), so no
 unperturbed term shares it, and stores the **parameter path**: for each
 perturbed entry, p0 and p1 in natural variables (ε and Rmin, k and r0, q) and
@@ -1253,7 +1453,7 @@ neighbor list: it is never sent or exchanged, because an exchange swaps λ and
 the view is recomputed.
 
 ```cpp
-struct ParameterPath {                      // in the Hamiltonian, written by the PITI builder
+struct ParameterPath {                      // in the Hamiltonian, written by the PITI parameter builder
     struct LJEntry { int type; double eps0, rmin0, eps1, rmin1; Interp rule; };
     std::vector<LJEntry> lj;                 // also bonds, angles, torsions, charges
     ControlId var;                           // which control variable is λ
@@ -1294,7 +1494,7 @@ perturbed atoms).
 
 **Why:** it adds PITI without touching the regular kernels. The topology and
 the parameters stay shared, the Hamiltonian stays a fixed function (the path
-is a builder's output), and the state carries only λ and a derived view, as
+is a parameter builder's output), and the state carries only λ and a derived view, as
 section 4 asks.
 
 ## 9. Particles that QM/MM adds or treats differently
@@ -1307,14 +1507,14 @@ H1 and H2 each step. QM codes generally don't accept such sites as QM atoms.
 - **Topology:** every particle, with its kind. M is a **virtual site** with
   zero mass, a charge, and a construction rule from O, H1 and H2. (parm7
   stores M as a zero-mass "atom"; the reader turns it into a virtual site.)
-- **State:** virtual sites are never integrated. Before any provider runs,
+- **State:** virtual sites are never integrated. Before any force provider runs,
   they are rebuilt from their frame atoms, the same in every end state.
-- **Hamiltonian:** a QM provider receives only the real atoms of its
+- **Hamiltonian:** a QM force provider receives only the real atoms of its
   selection, so M never reaches the QM code as an atom. A QM water's own M
   charge is in the charges the QM replaces (zero in the QM end state's charge
   set); the surrounding MM waters' M sites reach the QM code as embedding
   point charges.
-- **Forces:** after all providers' weighted forces are summed, the force on
+- **Forces:** after all force providers' weighted forces are summed, the force on
   each virtual site is passed back to its frame atoms through the
   construction rule (chain rule), once per step.
 
@@ -1332,9 +1532,9 @@ impossible and the two-system form would need a coordinate mapping every
 step. Keeping M in one shared topology avoids both.
 
 **Link atoms** are the mirror image of virtual sites: particles the QM
-provider needs that are not in the topology. The engine places them
+force provider needs that are not in the topology. The engine places them
 (decided), so they belong to the Hamiltonian's QM/MM coupling and exist only
-for the QM provider.
+for the QM force provider.
 
 **Constraints.** A rigid TIP4P water (SETTLE) that becomes QM usually should
 not stay rigid in its QM end state. Which constraints apply is a modeling
@@ -1415,9 +1615,9 @@ The methods of page 1 need more than a total energy and forces:
 | Method | Needs | Implication for the data |
 |--------|-------|--------------------------|
 | Hamiltonian replica exchange, Monte Carlo moves (barostat, others) | energies **and** forces of both candidates; the accepted one continues with its own forces | two evaluation slots per state; the algorithm selects one, with no recomputation |
-| TI | dU/dλ every step | energies per provider use, plus softcore derivatives |
-| FEP, MBAR | energies at other λ values, **no forces** | an energy-only request; energies per provider use, recombined |
-| Nonequilibrium switching | energies at the old and new control values, or dU/dλ | energies per provider use |
+| TI | dU/dλ every step | `dU_dc`, one per control variable: the chain rule through the weights plus each force provider's own ∂U/∂λ (section 4) |
+| FEP, MBAR | energies at other λ values, **no forces** | an energy-only request; energies per force provider use, recombined |
+| Nonequilibrium switching | energies at the old and new control values, or dU/dλ | energies per force provider use |
 | PITI | dU/dλ through dp/dλ; energies at every λ | parameter sums for the perturbed entries, and the potential at the perturbed atoms, on output steps only |
 | QM embedding (composite Ewald), PITI electrostatics | the electrostatic potential at selected atoms | a potential array for the requested atoms |
 | A virial-based barostat, if chosen | the virial | an optional virial |
@@ -1432,7 +1632,7 @@ The methods of page 1 need more than a total energy and forces:
   away.
 
 **Performance**
-- One wasted force evaluation per rejected trial. With a QM provider, that is
+- One wasted force evaluation per rejected trial. With a QM force provider, that is
   a QM calculation.
 
 ### Option B: two slots per state, the committed one and a trial
@@ -1441,7 +1641,8 @@ The methods of page 1 need more than a total energy and forces:
 struct Evaluation {
     double energy = 0.0;
     std::vector<double> force;               // 3 per local atom (section 13)
-    std::vector<double> provider_energy;     // one per ProviderUse, for TI/FEP/MBAR
+    std::vector<double> force_provider_energy; // one per ForceProviderUse, unweighted, for FEP/MBAR
+    std::vector<double> dU_dc;               // one per control variable: ∂U/∂c, for TI (section 4)
     std::optional<Virial> virial;            // only when requested
     std::vector<double> potential;           // at the requested atoms (embedding, PITI)
     ParameterSums param_sums;                // PITI, output steps only
@@ -1467,19 +1668,19 @@ if (metropolis_accept(s.state.eval[s.state.committed].energy, trial.energy /* , 
   trial doesn't disturb its SCF guess.
 
 **Limitations**
-- Every provider writes into a slot it is given, never into a fixed buffer.
+- Every force provider writes into a slot it is given, never into a fixed buffer.
 
 **Performance**
 - One more force array per state (3n doubles), small next to neighbor lists
   and PME grids. Switching slots costs nothing.
-- In QM/MM runs the QM provider dominates every evaluation; the energy-only
-  request helps FEP and MBAR only for the MM providers.
+- In QM/MM runs the QM force provider dominates every evaluation; the energy-only
+  request helps FEP and MBAR only for the MM force providers.
 
 ### Suggested choice: option B
 
 **Why:** the slots must be in the structures from the first phase (page 1),
-because every provider writes into them. Two slots make Monte Carlo moves and
-Hamiltonian exchange free of recomputation, and the per-provider energies,
+because every force provider writes into them. Two slots make Monte Carlo moves and
+Hamiltonian exchange free of recomputation, and the energies of each force provider,
 the optional virial and the potential array serve the free-energy methods
 without a second interface.
 
@@ -1499,7 +1700,8 @@ flowchart LR
 ```
 
 A note on cost: the topology is broadcast once, at setup. Even 100 separate
-`MPI_Bcast` calls take milliseconds. The reason to pack is convenience and
+`MPI_Bcast` calls take milliseconds. The reason to pack (to
+[serialize](CPP_WORDS.md#serialization) an object into bytes) is convenience and
 robustness. The data that crosses MPI every step (coordinates, forces) is
 already one flat array (section 2).
 
@@ -1522,7 +1724,7 @@ void Topology::unpack(std::span<const std::byte> buf) {
 ```
 
 **Benefits**
-- No templates, easy to read.
+- No [templates](CPP_WORDS.md#template), easy to read.
 
 **Limitations**
 - Every member is listed twice, in two functions that must agree. A member
@@ -1636,8 +1838,8 @@ kind of pointer member gets a rule:
 | `std::unique_ptr<T>` | owns one object, or none | send a "present" flag, then the object; the receiver creates it with `std::make_unique<T>()` and unpacks into it |
 | `std::unique_ptr<Base>` holding a derived type | owns one of several kinds (for example a restraint model) | send a type tag, then the object; the receiver creates the right type through a small factory |
 | `std::shared_ptr<const T>` | shared, read-only data (the topology shared by replicas) | send the shared object **once**, then reconnect the sharing on the receiver; never send it once per owner |
-| `std::vector<std::unique_ptr<Base>>` | a list of owned polymorphic objects | the size, then a tag and object per entry |
-| raw pointer, reference, `std::span` | a view into data owned elsewhere | **not sent**; rebuilt after unpacking, by a `rebuild_derived()` function |
+| `std::vector<std::unique_ptr<Base>>` | a list of owned [polymorphic](CPP_WORDS.md#polymorphic) objects | the size, then a tag and object per entry |
+| raw pointer, [reference](CPP_WORDS.md#reference), `std::span` | a view into data owned elsewhere | **not sent**; rebuilt after unpacking, by a `rebuild_derived()` function |
 | handles to resources (GPU buffers, MPI communicators, plugin handles, file streams) | not data at all | **not sent**; each rank creates its own from the settings that were sent |
 
 ```cpp
@@ -1696,8 +1898,8 @@ The pointer rules above, applied to the structures of this page:
 | Structure | Broadcast? | On each rank |
 |-----------|------------|--------------|
 | `Topology` | sent once (shared by every system that uses it) | unpacked |
-| a Hamiltonian's builders, provider specifications, restraints, controls | sent once per distinct Hamiltonian (tag, then object, for the polymorphic ones) | unpacked |
-| `MmParameters` (the MM Hamiltonian parameters) | **not sent** | compiled from the topology and the builders (section 6) |
+| a Hamiltonian's parameter builders, force provider specifications, restraints, controls | sent once per distinct Hamiltonian (tag, then object, for the polymorphic ones) | unpacked |
+| `MmParameters` (the MM Hamiltonian parameters) | **not sent** | compiled from the topology and the parameter builders (section 6) |
 | parameter views (PITI), neighbor lists, local term lists (section 13) | **not sent** | rebuilt from the data above and the state |
 | plugin instances, communicators, GPU buffers | **not sent** | created from the settings that were sent |
 
@@ -1873,7 +2075,7 @@ is) in the migration messages, so no rank holds the global term lists.
 **Limitations**
 - The topology is no longer one shared object on each rank; the term data is
   spread over the ranks and changes as atoms move.
-- Builders and annotations work on the global term lists (section 6), which
+- Parameter builders and annotations work on the global term lists (section 6), which
   no longer exist on any rank.
 - Migration messages are larger and more complex.
 
@@ -1955,7 +2157,7 @@ private:
 - "Private" now signals "there is a rule here", which tells readers where to
   be careful.
 - This is the current mainstream advice. The C++ Core Guidelines: use `class`
-  if the class has an invariant, `struct` if the members can vary
+  if the class has an [invariant](CPP_WORDS.md#invariant), `struct` if the members can vary
   independently (C.2), and avoid trivial getters and setters (C.131).
 
 **Limitations**
@@ -1993,7 +2195,7 @@ flowchart TB
     G1 --> SA["System λ=0"] & SB["System λ=0.5"]
     G2 --> SC["System"]
     T[("Topology<br/>(as read; global ids)")]
-    H1[("Hamiltonian A<br/>builders → MmParameters<br/>providers, controls")]
+    H1[("Hamiltonian A<br/>parameter builders → MmParameters<br/>force providers, controls")]
     H2[("Hamiltonian B")]
     SA & SB -.->|"shared, read-only"| T & H1
     SC -.-> T & H2
@@ -2003,14 +2205,14 @@ flowchart TB
 ### Small types
 
 ```cpp
-using AtomId    = std::int32_t;     // a particle's index in the topology (global id)
-using LocalIdx  = std::int32_t;     // a slot in one rank's local arrays (section 13)
-using ControlId = std::uint16_t;    // index into Hamiltonian::controls (section 4)
-using BuilderId = std::uint8_t;     // index into Hamiltonian::builders (section 6)
+using AtomId             = std::int32_t;    // a particle's index in the topology (global id)
+using LocalIdx           = std::int32_t;    // a slot in one rank's local arrays (section 13)
+using ControlId          = std::uint16_t;   // index into Hamiltonian::controls (section 4)
+using ParameterBuilderId = std::uint8_t;    // index into Hamiltonian::parameter_builders (section 6)
 
 struct Box { std::array<double, 9> h; };   // cell vectors a, b, c as columns; triclinic
 
-struct State; struct Evaluation; struct ProviderUse;   // defined below
+struct State; struct Evaluation; struct ForceProviderUse;   // defined below
 ```
 
 ### The topology: the input as read (sections 1, 3, 9)
@@ -2057,15 +2259,16 @@ struct Topology {
 };
 ```
 
-### Annotations, builders and the MM Hamiltonian parameters (sections 5, 6, 8)
+### Annotations, parameter builders and the MM Hamiltonian parameters (sections 5, 6, 8)
 
 ```cpp
-struct Tag    { BuilderId by; std::uint16_t what; };   // "builder 1: replaced by QM region 0"
+struct Tag    { ParameterBuilderId by; std::uint16_t what; };   // "parameter builder 1: replaced by QM region 0"
 using  TagSet = std::vector<Tag>;                       // most terms: empty
 
-struct ChargeSet { BuilderId by; std::string name; std::vector<double> q; };   // full length
-struct Override  { BuilderId by; TermKind kind; std::size_t term; ParameterValues values; };
-struct PairRule  { BuilderId by; PairRuleKind kind; std::size_t selection; }; // out of the shared list, softcore
+struct ChargeSet { ParameterBuilderId by; std::string name; std::vector<double> q; };   // full length
+struct Override  { ParameterBuilderId by; TermKind kind; std::size_t term; ParameterValues values; };
+struct PairRule  { ParameterBuilderId by; PairRuleKind kind; std::size_t selection;
+                   ControlId var = 0; };                // out of the shared list; softcore pairs read control value var
 struct ParameterPath;                                   // section 8: p0, p1, rule, control variable
 
 struct Annotations {                                    // in the topology's index space; nothing resized
@@ -2074,18 +2277,18 @@ struct Annotations {                                    // in the topology's ind
     std::vector<Override>      overrides;
     std::vector<PairRule>      pair_rules;
     std::vector<ParameterPath> paths;
-    std::vector<std::string>   builder_names;           // for the debugging printout
+    std::vector<std::string>   parameter_builder_names; // for the debugging printout
 };
 
-struct Builder {                                        // polymorphic; broadcast as tag + object
-    virtual ~Builder() = default;
+struct ParameterBuilder {                               // polymorphic; broadcast as tag + object
+    virtual ~ParameterBuilder() = default;
     virtual std::string_view name() const = 0;
-    virtual void annotate(const Topology&, Annotations&, BuilderId self) const = 0;  // adds, never erases
+    virtual void annotate(const Topology&, Annotations&, ParameterBuilderId self) const = 0;  // adds, never erases
     virtual std::uint8_t tag() const = 0;
     virtual void visit_members(Packer&) = 0;
     virtual void visit_members(Unpacker&) = 0;
 };
-// The first builders: QmRegionBuilder, AlchemicalStateBuilder, Rest2Builder, PitiBuilder.
+// The first parameter builders: QmRegionParameterBuilder, AlchemicalParameterBuilder, Rest2ParameterBuilder, PitiParameterBuilder.
 
 struct TermLists {                                      // global atom ids
     std::vector<Bond> bonds; std::vector<Angle> angles;
@@ -2098,58 +2301,66 @@ struct MmParameters {                                   // the MM Hamiltonian pa
     std::vector<BondType> bond_types; std::vector<AngleType> angle_types;   // overridden entries appended
     std::vector<DihedralType> dihedral_types; std::vector<Pair14Type> pair14_types;
     LJTable lj;                                         // overridden types appended
-    std::vector<ChargeSet> charge_sets;                 // [0]: as read; then the builders'
+    std::vector<ChargeSet> charge_sets;                 // [0]: as read; then the parameter builders'
     ExclusionList exclusions;
     std::vector<PairRule> pair_rules;
     std::vector<ParameterPath> paths;
-    Annotations record;                                 // which builder changed which term (debugging)
+    Annotations record;                                 // which parameter builder changed which term (debugging)
 };
 
-MmParameters compile(const Topology&, const Annotations&);   // the MM parameter builder; detects conflicts
+MmParameters compile(const Topology&, const Annotations&);   // the compile step; detects conflicts
 ```
 
-### Providers, weights and the Hamiltonian (sections 1, 4, 5, 9)
+### Force providers, weights and the Hamiltonian (sections 1, 4, 5, 9)
 
 ```cpp
 struct ControlVariable { std::string name; double initial = 0.0; };
 
-enum class WeightKind : std::uint8_t { Constant, OneMinus, Linear, Vanished };
-struct Weight { WeightKind kind = WeightKind::Constant; ControlId var = 0; double c = 1.0; };
+enum class WeightKind : std::uint8_t { Constant, OneMinus, Linear };
+struct Weight {                                         // w = c, c·(1 − λ) or c·λ (section 4)
+    WeightKind kind = WeightKind::Constant; ControlId var = 0; double c = 1.0;
+    double value(std::span<const double> control) const;        // w at the control values
+    double derivative(std::span<const double> control) const;   // ∂w/∂c[var]
+};
 
 enum class Request : std::uint8_t { EnergyOnly, EnergyAndForces };
 
 struct ForceProvider {                                  // MM kernels, a QM plugin, an ML plugin
     virtual ~ForceProvider() = default;
-    virtual void setup(const Topology&, const MmParameters&, const ProviderUse&) = 0;   // once
-    virtual void evaluate(const State&, Request, Evaluation&, double weight) = 0;      // adds weighted results
+    virtual void setup(const Topology&, const MmParameters&, const ForceProviderUse&) = 0;   // once
+    virtual double evaluate(const State&, Request, Evaluation&, double weight) = 0;
+        // adds w·F and w·∂U/∂c to the evaluation; returns the unweighted energy U
 };   // the full interface, and the plugin boundary behind it: the energy and plugin page
 
-struct ProviderUse {
-    std::unique_ptr<ForceProvider> provider;            // broadcast as a specification, created per rank
-    std::vector<std::size_t> blocks;                    // MM providers: which term blocks
+struct ForceProviderUse {
+    std::unique_ptr<ForceProvider> force_provider;      // broadcast as a specification, created per rank
+    std::vector<std::size_t> blocks;                    // MM force providers: which term blocks
     std::size_t charge_set = 0;                         // which charges its electrostatics sees
-    std::size_t particles  = 0;                         // QM/ML providers: a selection in the topology
+    std::size_t particles  = 0;                         // QM/ML force providers: a selection in the topology
     Weight      weight;
     std::string task;                                   // which rank task runs it: the parallelization page
 };
 
 struct QmMmCoupling {                                   // link atoms and embedding: the QM regions page
-    std::size_t qm_provider;                            // index into providers
+    std::size_t qm_force_provider;                      // index into force_providers
     LinkAtomRule links;                                 // the engine places link atoms (decided)
     EmbeddingRule embedding;                            // which charges, which long-range route
 };
 
 struct Hamiltonian {
-    std::vector<std::unique_ptr<Builder>> builders;     // the recipe (broadcast)
-    std::shared_ptr<const MmParameters>   mm;           // their output (compiled on every rank)
-    std::vector<ProviderUse>              providers;
-    std::vector<std::unique_ptr<Restraint>> restraints; // read control variables (section 4)
-    std::vector<QmMmCoupling>             couplings;
-    std::vector<ControlVariable>          controls;     // declared here; valued in the state
-    ConstraintSettings                    constraints;  // which constraints apply: the integrators page
+    std::vector<std::unique_ptr<ParameterBuilder>> parameter_builders; // the recipe (broadcast)
+    std::shared_ptr<const MmParameters>            mm;                 // their output (compiled on every rank)
+    std::vector<ForceProviderUse>                  force_providers;
+    std::vector<std::unique_ptr<Restraint>>        restraints;         // read control variables (section 4)
+    std::vector<QmMmCoupling>                      couplings;
+    std::vector<ControlVariable>                   controls;           // declared here; valued in the state
+    ConstraintSettings                             constraints;        // which constraints apply: the integrators page
 
-    template <class F> void visit_members(F&& f);       // builders, provider specs, restraints, controls
+    template <class F> void visit_members(F&& f);                      // parameter builders, force provider specs, restraints, controls
 };
+
+void evaluate(const Hamiltonian&, const State&, Request, Evaluation&);
+    // the engine's evaluation loop: weights, forces, the chain rule into dU_dc (section 4)
 ```
 
 ### The state, its local atoms and its evaluations (sections 2, 4, 8, 11, 13)
@@ -2165,7 +2376,8 @@ struct LocalAtoms {                                     // this rank's part of o
 struct Evaluation {
     double energy = 0.0;
     std::vector<double> force;                          // 3 per local atom; ghost forces sent back to owners
-    std::vector<double> provider_energy;                // one per ProviderUse (TI, FEP, MBAR)
+    std::vector<double> force_provider_energy;          // one per ForceProviderUse, unweighted (FEP, MBAR)
+    std::vector<double> dU_dc;                          // one per control variable: ∂U/∂c (TI)
     std::optional<std::array<double, 6>> virial;        // only when requested
     std::vector<double> potential;                      // at the requested atoms (embedding, PITI)
     ParameterSums param_sums;                           // PITI, output steps only
@@ -2214,22 +2426,22 @@ The rows of page 1's use-case table, and the members each one uses:
 
 | Use case | Uses |
 |----------|------|
-| Plain MM | `Topology`; no builders, so `compile` gives one block and one charge set; one MM `ProviderUse` at constant weight; `State` |
+| Plain MM | `Topology`; no parameter builders, so `compile` gives one block and one charge set; one MM `ForceProviderUse` at constant weight; `State` |
 | Several systems per rank | `Group::systems`; the systems share `topology` and `hamiltonian` |
-| Alchemical change of atoms | each ligand a `Selection`; an `AlchemicalStateBuilder` tags its terms; region blocks weighted `OneMinus` and `Linear` of a control; softcore through `PairRule`; λ in `State::control` |
-| PITI | a `PitiBuilder`: `Override` entries and a `ParameterPath`; `State::params`; `Evaluation::param_sums` and `potential` |
-| Replica exchange, nonequilibrium switching | `State::temperature` and `control` swapped or driven by a protocol; `eval[2]`; `provider_energy` |
-| QM/MM | a `QmRegionBuilder`: replaced-term block, `ChargeSet` with the region zeroed, `PairRule` for pairs inside the region; a QM `ProviderUse` on a selection; `QmMmCoupling` |
-| MM → QM/MM | one Hamiltonian with blocks {kept, replaced} and charge sets {as read, zeroed}, weighted providers; or two Hamiltonians sharing one `mm` |
-| ML/MM, pure ML | as QM/MM, with an ML provider; pure ML: one ML provider and no MM blocks |
-| Several QM regions, ONIOM | several `QmRegionBuilder`s, conflicts detected by `compile`; negative `Weight::c` for subtraction |
+| Alchemical change of atoms | each ligand a `Selection`; an `AlchemicalParameterBuilder` tags its terms; region blocks weighted `OneMinus` and `Linear` of a control; softcore through `PairRule`; λ in `State::control` |
+| PITI | a `PitiParameterBuilder`: `Override` entries and a `ParameterPath`; `State::params`; `Evaluation::param_sums` and `potential` |
+| Replica exchange, nonequilibrium switching | `State::temperature` and `control` swapped or driven by a protocol; `eval[2]`; `force_provider_energy` |
+| QM/MM | a `QmRegionParameterBuilder`: replaced-term block, `ChargeSet` with the region zeroed, `PairRule` for pairs inside the region; a QM `ForceProviderUse` on a selection; `QmMmCoupling` |
+| MM → QM/MM | one Hamiltonian with blocks {kept, replaced} and charge sets {as read, zeroed}, weighted force providers; or two Hamiltonians sharing one `mm` |
+| ML/MM, pure ML | as QM/MM, with an ML force provider; pure ML: one ML force provider and no MM blocks |
+| Several QM regions, ONIOM | several `QmRegionParameterBuilder`s, conflicts detected by `compile`; negative `Weight::c` for subtraction |
 
 ### What the later pages fill in
 
 - **The parallelization page:** groups' ranks and communicators, tasks, the
   halo exchange of ghost coordinates and forces, and the rule for which rank
   computes a term that spans two ranks.
-- **The input page:** how the input names systems, selections, builders,
+- **The input page:** how the input names systems, selections, parameter builders,
   control variables and the edge of a transformation graph; the parm7 and
   groupfile readers that fill `Topology`.
 - **The energy and plugin page:** `ForceProvider` in full, the plugin
@@ -2253,11 +2465,11 @@ The rows of page 1's use-case table, and the members each one uses:
   removed from page 4 when it is reorganized.
 - [Page 5, plugins](05-plugins-mpi-and-library-versions.md): coordinates and
   forces cross the boundary as one pointer and one count (interleaved layout);
-  plugins write into evaluation slots and report energies per provider use.
+  plugins write into evaluation slots and report energies per force provider use.
 - [Page 6, neighbor lists](06-neighbor-lists.md): one neighbor list per
   state, in local indices; pair rules decide which pairs leave the shared
   list.
 - [Page 7, QM and ML regions](07-qm-ml-regions.md): regions are selections
-  in the topology; what a region replaces is a builder's output.
+  in the topology; what a region replaces is a parameter builder's output.
 - GPU builds: the GPU side picks its own buffer layouts and converts at upload
   and download, like option C of section 2.

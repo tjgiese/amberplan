@@ -104,6 +104,22 @@ know only older C++, when the page uses newer features.
 ## Writing rules
 
 - Plain words, short sentences; define each term the first time.
+  The readers are Amber developers, not software designers. A design word of
+  our own (force provider, parameter builder, ...) gets its own paragraph, on
+  the page that introduces it, on what it is and what it is for, with the
+  closest thing in sander or pmemd.
+- **C++ words** (base class, span, view, ...) are defined once, on the
+  [C++ words page](CPP_WORDS.md), with the closest thing in Fortran, sander or pmemd. A
+  word a page needs that is not there yet is added there first.
+  - Every page has a line "**C++ words used on this page**" after its list of
+    sections, linking each word to its entry.
+  - The first use of each word on a page links to its entry as well.
+- **Named methods and algorithms** (REST2, PITI, ...) are summarized on the
+  [methods page](METHODS.md), not explained in the text. A page links the
+  name and keeps only what the design needs from the method. The page is for
+  specific methods within a family (REST2, PITI); common, well-understood
+  terms and names of whole families (TI, FEP, MBAR, replica exchange, PME)
+  get no entry.
 - Name things, not bare numbers: "the plugin interface (page 5)", not "#5".
 - Facts about other codes (LAMMPS, GROMACS, OpenMM, pmemd) are stated only when
   checked; otherwise mark them "(unverified)" or leave them out.

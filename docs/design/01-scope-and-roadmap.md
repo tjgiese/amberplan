@@ -21,6 +21,12 @@
 
 Each decision ends with a **suggested choice** for discussion.
 
+**C++ words used on this page,** each defined on the
+[C++ words page](CPP_WORDS.md): [base class](CPP_WORDS.md#base-class), [const](CPP_WORDS.md#const),
+[container](CPP_WORDS.md#container), [owning pointer](CPP_WORDS.md#owning-pointer),
+[reference](CPP_WORDS.md#reference), [span](CPP_WORDS.md#span),
+[virtual function](CPP_WORDS.md#virtual-function).
+
 ## Introduction
 
 The decisions fix the direction: CPU first, every phase, then GPUs; MPI
@@ -28,7 +34,7 @@ across nodes as the scale target; developers as the first users, with all
 four kinds of simulation in view. The other pages add one constraint on the
 order. Some features must be in the core from the first phase, because adding
 them later would mean rewriting every kernel:
-- **λ-weighted providers and term masks** (pages 4 and 7);
+- **λ-weighted force providers and term masks** (pages 4 and 7);
 - **several systems per rank** (page 4);
 - **two evaluation slots** (page 4).
 
@@ -36,7 +42,7 @@ This page proposes a phase order that respects that constraint.
 
 ```mermaid
 flowchart LR
-    P1["1. MM core (CPU)<br/>topology/state, PME,<br/>providers + weights,<br/>several systems, MPI"]
+    P1["1. MM core (CPU)<br/>topology/state, PME,<br/>force providers + weights,<br/>several systems, MPI"]
     P2["2. Multi-system runs<br/>alchemical (pmemd style),<br/>replica exchange, groups"]
     P3["3. One QM plugin<br/>electrostatic embedding,<br/>cutoff + surface charges,<br/>QM task"]
     P4["4. One ML plugin<br/>(PyTorch)"]
@@ -65,7 +71,7 @@ flowchart LR
 
 | Phase | Proves | Pages |
 |-------|--------|-------|
-| 1. MM core (CPU) | topology/state split, interleaved state, per-term structs, PME, providers with weights and term masks, several systems per rank, MPI broadcast and groups | 2, 4, 7 |
+| 1. MM core (CPU) | topology/state split, interleaved state, per-term structs, PME, force providers with weights and term masks, several systems per rank, MPI broadcast and groups | 2, 4, 7 |
 | 2. Multi-system runs | pmemd-style alchemical changes, TI/FEP/MBAR energies, replica exchange with two evaluation slots, the groupfile converter | 4 |
 | 3. One QM plugin | the plugin interface, fragments, the QM task, embedding (cutoff, surface charges), slots and commit | 5, 6, 7 |
 | 4. One ML plugin | PyTorch, batching, workers if stacks conflict | 5 |
@@ -76,7 +82,7 @@ flowchart LR
 - Follows the decisions: CPU first, GPU later.
 - Weights, term masks and several systems per rank are in the kernels from
   the first phase, so nothing is retrofitted.
-- Every later phase adds providers or backends to a core that already has the
+- Every later phase adds force providers or backends to a core that already has the
   right shape.
 
 **Limitations**
@@ -183,10 +189,10 @@ pages before it:
 | Page | Step | What it settles | Material now on |
 |------|------|-----------------|-----------------|
 | 1. Scope and roadmap | — | the phase order, the acceptance test, the development order, this map | this page |
-| 2. Data structures | 1 | topology, Hamiltonian and state; builders; what every later step stores | page 2; the data parts of page 4, sections 1–3 and 6 |
+| 2. Data structures | 1 | topology, Hamiltonian and state; parameter builders; what every later step stores | page 2; the data parts of page 4, sections 1–3 and 6 |
 | 3. Parallelization | 1 | ranks, groups and tasks; what is broadcast and what each rank builds; domain decomposition in outline | page 4, sections 7–8; page 5, sections 3, 7 and 8 |
 | 4. Reading the inputs | 2 | parm7, rst7, the input file, groupfiles, the command line, Python | page 3; page 4, sections 5 and 9 |
-| 5. Energy, forces and the plugin interface | 3, 8 | providers and how their energies and forces combine; the plugin interface | page 4, sections 2 and 4; page 7, sections 1–3; page 5, sections 1–2, 4–6 and 9 |
+| 5. Energy, forces and the plugin interface | 3, 8 | force providers and how their energies and forces combine; the plugin interface | page 4, sections 2 and 4; page 7, sections 1–3; page 5, sections 1–2, 4–6 and 9 |
 | 6. Periodicity and neighbor lists | 4 | the neighbor list, image shifts, the lists plugins receive | page 6 (with the small-box question, moved there from this page) |
 | 7. PME and long-range electrostatics | 5 | PME, the FFT library, several charge sets, the long-range routes for QM | this page, section 4; page 7, sections 9 and 12 |
 | 8. Integrators, constraints and extra points | 6, 7 | time integrators, SHAKE and SETTLE, virtual sites | page 4, section 3 (virtual sites, constraints); mostly new |
@@ -204,12 +210,12 @@ design one consideration touches. "—" means nothing beyond plain MM.
 
 | Use case | Data | Parallel | Input | Energy, plugins | Neighbor lists | PME | Dynamics | QM/ML regions | Ensembles |
 |----------|------|----------|-------|-----------------|----------------|-----|----------|---------------|-----------|
-| Plain MM | topology as read, state, one vector per term | broadcast; domain decomposition later | parm7, rst7, input file | the MM provider | full list with image shifts | PME, FFT library | integrator, SHAKE, extra points | — | thermostat, MC barostat |
+| Plain MM | topology as read, state, one vector per term | broadcast; domain decomposition later | parm7, rst7, input file | the MM force provider | full list with image shifts | PME, FFT library | integrator, SHAKE, extra points | — | thermostat, MC barostat |
 | Several systems per rank | shared topology and Hamiltonian, one state each | a group holds several systems | several systems in one input | one plugin instance, several fragments | one list per state | one PME per state | — | — | replicas as systems |
-| Alchemical change of atoms (TI, FEP, MBAR) | every end state's particles in one topology; region annotations; control variables | λ windows in groups | regions; the groupfile converter | weights 1 − λ and λ; energies per provider; dU/dλ | — | charges per end state | — | — | λ exchange, MBAR output |
-| Parameter-interpolated TI (PITI) | parameter path (a builder); parameter view in the state | the view is rebuilt on each rank | the path | kernel variants that collect parameter sums | perturbed pairs in a short list | φ at the perturbed atoms | — | — | MBAR energies from the sums |
+| Alchemical change of atoms (TI, FEP, MBAR) | every end state's particles in one topology; region annotations; control variables | λ windows in groups | regions; the groupfile converter | weights 1 − λ and λ; energies per force provider; dU/dλ | — | charges per end state | — | — | λ exchange, MBAR output |
+| Parameter-interpolated TI (PITI) | parameter path (a parameter builder); parameter view in the state | the view is rebuilt on each rank | the path | kernel variants that collect parameter sums | perturbed pairs in a short list | φ at the perturbed atoms | — | — | MBAR energies from the sums |
 | Replica exchange, nonequilibrium switching | λ, T and restraint centres in the state; two evaluation slots | exchanges between groups | — | trial evaluations | — | — | — | the plugin's state per slot | exchanges; protocols set λ(t) and add up the work |
-| QM/MM | the replaced MM terms in the builder's output; link atoms in the Hamiltonian | a QM task with its own ranks | `&qmmm` becomes a Hamiltonian | the plugin interface, fragments, embedding | the embedding list | the long-range routes | constraints in the QM region | one region, link atoms | — |
+| QM/MM | the replaced MM terms in the parameter builder's output; link atoms in the Hamiltonian | a QM task with its own ranks | `&qmmm` becomes a Hamiltonian | the plugin interface, fragments, embedding | the embedding list | the long-range routes | constraints in the QM region | one region, link atoms | — |
 | MM → QM/MM | one topology; kept and replaced term lists; two charge sets | the same ranks, or two groups building lists in tandem | two groupfile lines become one topology and two Hamiltonians | U₀ and U₁ from one pass | one shared list | two charge sets in one pass | — | — | every λ from U₀ and U₁ |
 | ML/MM, pure ML | the ML region as a named selection | an ML task | the model files | the ML plugin; library versions | the documented format, with shifts | — | — | ML regions | — |
 | Several QM regions, ONIOM | several region annotations, checked for conflicts | several QM tasks | the regions | weights that may be negative | — | composite Ewald | — | fixed-charge iteration; ONIOM | — |
@@ -225,7 +231,8 @@ now; the permanent library must have a non-viral open license, so a GPL
 library can only be a temporary stand-in. Multi-node domain decomposition
 (the decided scale target) eventually needs a *distributed* 3-D FFT as well.
 
-All options sit behind one small interface, so the library can be swapped
+All options sit behind one small interface (a [base class](CPP_WORDS.md#base-class),
+`Fft3d`), so the library can be swapped
 without touching PME:
 
 ```cpp
@@ -315,19 +322,19 @@ Barostats differ in what they need from the force providers:
   coordinates, evaluates the **energy** again, and accepts or rejects the
   move. It needs no virial.
 - **Virial-based barostats** (Berendsen, and extended-system barostats)
-  need the **virial** (pressure tensor) every step, so every provider must
+  need the **virial** (pressure tensor) every step, so every force provider must
   report its contribution, including QM and ML plugins under periodic
   boundary conditions.
 
 ### Option A: the Monte Carlo barostat only
 
 **Benefits**
-- Providers need only energies and forces; plugins that cannot report a
+- Force providers need only energies and forces; plugins that cannot report a
   virial still work under constant pressure.
 - Simple, and correct for the NPT ensemble.
 
 **Limitations**
-- Each volume move needs an extra energy evaluation of every provider; with
+- Each volume move needs an extra energy evaluation of every force provider; with
   a QM plugin that is an extra QM calculation per attempt.
 - No continuous pressure control; volume changes come in accepted jumps.
 
@@ -341,7 +348,7 @@ Barostats differ in what they need from the force providers:
 - Smooth pressure control; the standard choice in many codes.
 
 **Limitations**
-- Every provider must compute its virial: the MM kernels, PME, and each
+- Every force provider must compute its virial: the MM kernels, PME, and each
   plugin. Many QM codes do not provide a periodic stress tensor, so those
   plugins could not run at constant pressure.
 - The virial must be accumulated (and reduced across ranks) every step.
@@ -349,13 +356,13 @@ Barostats differ in what they need from the force providers:
 **Performance**
 - The virial costs extra work in every kernel, every step.
 
-### Suggested choice: option A first; the virial as an optional provider capability
+### Suggested choice: option A first; the virial as an optional force provider capability
 
-**Why:** the Monte Carlo barostat works with every provider from the first
+**Why:** the Monte Carlo barostat works with every force provider from the first
 day. Plugins already report what they support
 ([page 5](05-plugins-mpi-and-library-versions.md)); "can report a virial"
 can be one more capability, and a virial-based barostat added later only for
-runs whose providers all have it.
+runs whose force providers all have it.
 
 ## What else it affects
 

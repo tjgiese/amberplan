@@ -38,3 +38,41 @@ design pages can paraphrase them faithfully. Typos are left as written.
 ## On sander's QM/MM-Ewald (pages 7 and 9)
 
 > yes, update the outline then write page 2. Yes QM/MM-Ewald in sander Does a standard Ewald calculation (not PME) with a small number of plane waves because the QM images are well-separated, so one can tolerate using the larger cutoff required when the reciprocal space resolution is low.
+
+## On the words "provider" and "builder" (page 2, 2026-12-05)
+
+> page 2 needs to be modified. It uses the word "provider". At one point you also wanted to use "builder", but do you now want to call everything a "provider"? Furthermore, nobody reading this is familiar enough with software design patterns to know what you mean when you use the word "provider", so a seperate paragraph is required that explains what a provider is and what its purpose is for.
+
+> I was merely trying to mirror your languange, but it's never been clear to me, so I said it wrong
+
+## On C++ words, λ in option C, and "Provider" vs "ForceProvider" (page 2, 2026-12-05)
+
+> yes, explain those words too.  In "Option C: three parts: topology, Hamiltonian and state", the discussion below the code snippet says "lambda appears in two parts, in two roles". The hamiltonian code snippet doesn't display "lambda" anywhere, so would that be in ControlVariable? Finally, page 2 sometimes uses "Provider" and sometimes uses "ForceProvider". It's confusing because it makes "Provider" sound like it doesn't provide forces -- otherwise you'd be calling it a ForceProvider. The alternative interpretation would be a "Provider" produces Hamiltonian parameters that are not static during a simulation (like the lambda value in a lambda-dependent potential energy function in which the lambda was time dependent).
+
+## On the name "builder" (page 2, 2026-12-05)
+
+> Is "builder" ambiguous? One could interpret that to mean Geometry Builder. Perhaps it should be ParameterBuilder?
+
+> Are there builder's that don't produce MM HAmiltonian parameters?
+
+## On a separate page for the C++ words (all pages, 2026-12-05)
+
+> I think the "C++ words" should be a sepate page with anchors for cross referencing.  each page should have a list of "C++ words used on this page that link to the appropriate definition on the special C++ words page. Cross referencing can also be used on each page in the first occurance of each term on that page.
+
+## On a separate page for methods and algorithms (all pages, 2026-12-05)
+
+> There should be a separate page that provides summaries of algorithm and named methods, like REST2, so the explanatory background isn't long and distracting in the text. For example, the REST2 aside appearing in page 2 should likely read " REST2, one of the examples, is replica exchange with solute tempering, version 2 (Wang, Friesner and Berne, 2011). It is a Hamiltonian replica exchange method: every replica runs at the same temperature T, but in replica m the energy of a chosen "hot" region (usually the solute) is scaled by a factor λ_m ≤ 1. Additional information is provided separately. (which is a hyperlink).
+
+> Actually, one could skip the REST2 background discussion on page 2 and instead make the "REST2 scaling" a hyperlink in the table. You could also make "PITI" a hyperink in the table, both pointing to the descriptions page.
+
+> no. Those are either common, well-understood terms or mere classifications for a whole family of methods, where PITI and REST2 are specific methods within a family.
+
+## On control values and weights (page 2, section 4, 2026-12-05)
+
+> Do the control values in State contain Control Variables or Weights? Why doesn't it call "weight" the control variable? What's the distinction between a control value and a weight?
+
+> Did you add that table and explanation to page 2? I was trying to point out something that I felt was not obvious, and thus needed clarification, because if it is confusing to me, it's likely going to be confusing to others.
+
+> How exactly does the proposed design calculate the derivative of the weight with respect to the control variable about the control value? The table and explanation reads like these things are numbers, but calculating the chain rule derivative would require a method-call, right? From which object/class? There's an idea being expressed, but it's hard to connect the idea to an actual, practical design
+
+> But the relationship isn't necessarily a linear combination of force rpoviders, right? It could be a softcore potential.
