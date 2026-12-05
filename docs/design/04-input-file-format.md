@@ -1,7 +1,9 @@
 # 4. Multiple systems, QM/MM, and the input file
 
-> **Draft (2026-12-02).** Written from the operator's comments of 2026-12-02
-> (`docs/sources/operator-session-2026-12-02.md`). It overlaps with
+> **Draft (2026-12-02, section 3 extended 2026-12-04).** Written from the
+> operator's comments of 2026-12-02 and 2026-12-04
+> (`docs/sources/operator-session-2026-12-02.md`,
+> `docs/sources/operator-session-2026-12-04.md`). It overlaps with
 > the MPI sections of
 > [page 5 (plugins, MPI and library versions)](05-plugins-mpi-and-library-versions.md#7-tasks-that-share-ranks)
 > and with [page 3 (files, input, Python)](03-files-input-python.md); those
@@ -627,7 +629,7 @@ exactly where option A is expensive.
 
 ## 3. What QM/MM changes
 
-QM/MM adds three things that MM-only multi-system runs never meet.
+QM/MM adds four things that MM-only multi-system runs never meet.
 
 ### The end states can differ in model, not atoms
 
@@ -653,6 +655,316 @@ The two-system form (section 2, option A) uses the same rows split into two
 Hamiltonians: rows 1+2 at weight 1 for system A, rows 1+3 at weight 1 for
 system B. The QM provider runs in its own rank task (section 8), because it
 costs far more than the MM part.
+
+### The MM terms the QM region replaces: a shared topology, masked
+
+**The decision:** where does the removal of the QM region's MM terms live,
+when both end states of an MM → QM/MM change share one topology?
+
+Today, sander turns on QM/MM by **editing the topology in memory** after it
+reads the prmtop:
+- the MM charges of the QM atoms are set to zero, so the MM electrostatics
+  (including the Ewald sum) no longer see them; the QM calculation now
+  represents those atoms;
+- bonded terms whose atoms all lie in the QM region are deleted;
+- with link atoms, the charge near the boundary can be redistributed over
+  nearby MM atoms (sander's `adjust_q` option).
+
+In a multisander MM → QM/MM free-energy run, two rank groups read the **same
+prmtop**. One group computes the plain MM energy with the topology as read.
+The other edits its copy as above and adds the QM energy. At run time the two
+groups hold different topologies for identical particles. Section 1's premise
+is that both end states share one topology. So the edit has to live
+somewhere else, and this subsection asks where. It also asks what the masking
+costs in the inner loops, because a careless mask would cost vectorization.
+
+```mermaid
+flowchart TB
+    subgraph TODAY["sander / multisander today"]
+        P[("prmtop")] --> C1["group 1: topology as read<br/>MM energy U₀"]
+        P --> C2["group 2: topology edited in memory<br/>(QM charges 0, QM bonded terms deleted)<br/>MM + QM energy U₁"]
+    end
+    subgraph PROPOSED["one topology, a view per provider"]
+        T[("Topology<br/>terms ordered by region,<br/>never edited")]
+        T --> V0["MM view for U₀:<br/>all term blocks, charges as read"]
+        T --> V1["MM view for U₁:<br/>term blocks outside L,<br/>L charges 0, boundary adjusted"]
+        T --> Q["QM provider for U₁:<br/>L atoms + link atoms,<br/>embedding charges"]
+        V1 -. "its potential at L" .-> Q
+    end
+```
+
+What the edit does, written as data:
+
+| Edit | Data it changes | Expressed, without editing the topology, as |
+|------|-----------------|---------------------------------------------|
+| bonded terms inside the QM region removed | the bond, angle and dihedral lists | a contiguous block of each term list (terms ordered by region at setup) |
+| QM–QM and QM–MM electrostatics removed | the charges seen by the pairs and by PME | a second charge array with L's charges set to zero. PME sums over all charges at once, so pairs can't be skipped there |
+| nonbonded pairs inside L removed ([page 7](07-qm-ml-regions.md#1-regions-and-couplings-as-providers)) | the pairs between L's atoms | left out of the shared pair list; U₀ adds them back in a small loop over L |
+| Lennard-Jones between L and its environment kept | nothing | — |
+| boundary charge redistribution (link atoms) | the values of a few MM charges | the same second charge array |
+
+So the edit is two kinds of data: **which terms** a provider evaluates, and
+**which charges** its electrostatics sees. Neither is a property of the
+molecule. Both are properties of one provider in one Hamiltonian, which is
+section 1's `ProviderUse::replaces`.
+
+**Who masks?** There is no separate "masking provider". Each provider use
+carries its mask, and at setup the provider turns the mask into the data its
+kernels read. The options differ in when that happens and what is stored.
+
+#### Option A: a modified copy of the topology per end state (sander today)
+
+```cpp
+auto top_mm   = std::make_shared<const Topology>(read_parm7("complex.parm7"));
+auto top_qmmm = std::make_shared<const Topology>(qm_edited(*top_mm, ligand));  // L charges 0, bonded terms inside L removed
+System a{top_mm,   hamiltonian_mm,   state_a};
+System b{top_qmmm, hamiltonian_qmmm, state_b};   // same particles, different topology
+```
+
+**Benefits**
+- The MM kernels need no masks: they loop over a topology's arrays, as in
+  sander.
+- Results can be compared with today's sander term by term.
+
+**Limitations**
+- Two topologies that must agree in every particle and index while differing
+  in charges and term lists. Nothing in the types says which differences are
+  allowed, so a mistake shows up as a wrong energy, not an error.
+- The terms common to both end states can still be computed once: the two
+  systems agree which of them computes each shared term and pass the result
+  to the other. But the shared terms have to be found by comparing the two
+  topologies term by term at setup. Nothing states them.
+- The edited copy looks like a molecule, but its charges aren't physical. If
+  it is written to a file or handed to analysis, it misleads.
+- Both topologies are broadcast with MPI.
+
+**Performance**
+- Inner loops: plain loops over contiguous arrays, the same as unmasked MM.
+- A second copy of the parameters on every rank that holds both systems:
+  tens of MB for 100 000 atoms.
+- multisander computes everything twice (two neighbor lists, two PME sums,
+  bonded terms and Lennard-Jones twice). With the shared terms assigned once
+  and one neighbor list for both (see "What it costs" below), the duplicate
+  work drops to what really differs.
+
+#### Option B: one topology; kernels test flags every step
+
+```cpp
+for (const Bond& b : top.bonds) {
+    if (!mask.keeps(b)) continue;                  // tested per term, per step
+    add_bond(b, s.xyz, out);
+}
+// pairs: e += mask.charged(i) * mask.charged(j) * q[i] * q[j] / r;
+```
+
+**Benefits**
+- No copies of anything.
+- A mask could change during the run at no cost.
+
+**Limitations**
+- Every MM kernel carries the test, including kernels written later.
+- The reciprocal-space sum can't skip pairs, so PME needs a charge array
+  anyway. The flags cover only part of the edit.
+
+**Performance**
+- A branch in the loop body. On CPUs it either prevents vectorization or
+  turns into masked SIMD lanes that do wasted work, and it gets in the way of
+  unrolling. On GPUs, threads of one warp take different branches near the QM
+  region.
+- QM regions are fixed at setup (decided), so the flexibility is never used.
+
+#### Option C: one topology, terms ordered by region; each provider holds a view
+
+A **view** here is a `std::span`: a pointer and a length into an array it
+doesn't own. A kernel that takes a span runs the same loop over the same
+contiguous memory as a kernel that takes the whole `std::vector`.
+
+```cpp
+// Setup, once, before the topology is shared: order each term list by region,
+// so the terms inside L form one contiguous block. Term order doesn't change the physics.
+auto mid = std::stable_partition(bonds.begin(), bonds.end(),
+                                 [&](const Bond& b) { return !all_inside(L, b); });
+const auto n_outside = static_cast<std::size_t>(mid - bonds.begin());
+
+// A view owns no term data: spans into the topology, plus the charges its electrostatics sees.
+struct MmView {
+    std::span<const Bond>   bonds;      // likewise angles, dihedrals
+    std::span<const double> charge;     // the topology's charges, or a derived array
+};
+
+std::span<const Bond> all(top->bonds);
+MmView for_u0  {all,                     top->charge};        // the MM end state: every term
+MmView for_u1  {all.first(n_outside),    *charge_without_L};  // the QM/MM end state
+MmView replaced{all.subspan(n_outside),  top->charge};        // the terms the QM replaces
+
+void bond_kernel(std::span<const Bond> bonds, std::span<const Vec3> x,
+                 std::span<Vec3> f, double& energy);          // one plain loop, for every view
+```
+
+`charge_without_L` is the one array a view really copies: the topology's
+charges with L's set to zero and the boundary redistributed, built once at
+setup and held by the Hamiltonian as `shared_ptr<const std::vector<double>>`.
+With several masks (several QM regions, a transformation graph), the terms
+are ordered by which masks contain them, so each view is a short list of
+spans.
+
+Both forms of section 2 use the same topology:
+- **two-system form:** system A's MM provider uses the U₀ view; system B's
+  uses the U₁ view, plus the QM provider;
+- **one-system form:** the providers of the table above, each with its view.
+
+The groupfile converter (section 5) maps today's run directly: two groupfile
+lines that read the same prmtop, one of them with `&qmmm`, become one topology
+and two Hamiltonians.
+
+**Benefits**
+- One topology, as section 1 requires. The split between shared and replaced
+  terms is stated by the mask, not found by comparing two topologies.
+- The kernels see the same contiguous arrays as unmasked MM, so
+  vectorization, unrolling and GPU coalescing are those of plain MM.
+- Only the charge array is a real copy. It is derived on every rank, never
+  broadcast (page 2's rule for derived data), and can't be mistaken for the
+  molecule.
+- The views can be checked against sander's in-memory edit, term by term.
+
+**Limitations**
+- The MM kernels must take spans rather than the topology's vectors. That
+  costs nothing if it is done from the start.
+- The order of the topology's terms depends on the regions of the
+  Hamiltonians that use it. That is an order, not a meaning, but it means the
+  topology is finalized after the Hamiltonians are read.
+- The mask rules (which boundary terms are kept, how charge is redistributed)
+  have to be written once and tested. sander's rules are the reference.
+- The summation order differs from sander's, so comparisons agree to
+  round-off, not bit for bit.
+
+**Performance**
+- Bonded terms: no copy, no indirection, the same loops as unmasked MM.
+- Memory: one charge array per distinct mask, under 1 MB for 100 000 atoms,
+  shared by every λ window with that mask.
+- Setup: one stable partition per term list.
+
+#### Option D: subtract instead of mask
+
+```cpp
+// U₁'s MM part = E_MM(everything) - E_MM(terms the QM replaces)
+h.providers.push_back({mm_kernels(),      all, TermMask::all(),  Weight::constant(+1), "mm"});
+h.providers.push_back({mm_kernels(),      L,   qm_replaced(L),   Weight::constant(-1), "mm"});
+h.providers.push_back({qm_plugin("dftb"), L,   TermMask::none(), Weight::constant(+1), "qm"});
+```
+
+This is the subtractive (ONIOM) composition of
+[page 7](07-qm-ml-regions.md#2-additive-and-subtractive-composition).
+
+**Benefits**
+- The main MM provider never masks anything.
+- The replaced MM energy is an explicit number, which is useful for
+  debugging.
+
+**Limitations**
+- The second provider still needs a view of the replaced terms (option C), so
+  masking isn't avoided, only moved.
+- Large terms (L's internal electrostatics and 1-4 terms) are computed and
+  then subtracted. With fixed-point GPU accumulators, the cancellation costs
+  precision.
+
+**Performance**
+- The same two charge sets as the other options, plus the subtracted terms.
+
+#### What it costs: vectorization, λ, and the work done once
+
+**Vectorization.** A mask can reach the inner loop in three ways:
+
+| How the mask reaches the loop | Inner loop | Effect on SIMD and unrolling |
+|---|---|---|
+| a flag per term (option B) | `if (!keep[t]) continue;` | a branch: masked lanes or no vectorization on CPUs, divergence on GPUs |
+| a list of term indices | `const Bond& b = bonds[idx[k]];` | no branch, but one more gather per term (bonded loops already gather coordinates by atom index) |
+| a contiguous block (option C) or an edited copy (option A) | `for (const Bond& b : view.bonds)` | the plain loop: the same vectorization and unrolling as unmasked MM |
+
+Masking costs nothing in the loop when it is resolved into contiguous data
+at setup. Options A and C have the same inner loops. They differ in where
+that contiguous data comes from: a second topology, or a block of the one
+topology plus one charge array.
+
+**λ.** An MM → QM/MM change uses a linear schedule, U(λ) = (1 − λ)U₀ + λU₁.
+With U₀ and U₁ from one evaluation, every λ and dU/dλ = U₁ − U₀ come at no
+cost. So the two-system and one-system forms compute exactly the same thing:
+U₀ and U₁ each step. Neither form is faster in its λ dependence. The only
+question is how much of the work behind U₀ and U₁ is done once.
+(Transformations of changing atoms with softcore aren't linear in λ; there
+the one-system form's per-provider weights matter. MM → QM/MM is not such a
+case.)
+
+**What can be done once, in option A or option C:**
+- **Neighbor list.** Both end states have the same particles and the same
+  coordinates, so their pair lists are identical, and one list serves both.
+  If the two systems run on the same ranks, it is built once. If they run in
+  different rank groups, each group builds it, in tandem through the same
+  spatial decomposition, or one group builds it and sends it. The pairs
+  inside L stay out of the shared list (table above).
+- **Terms common to both end states** (bonded terms outside L, and every
+  Lennard-Jones pair except L's internal ones): computed once and added to
+  both U₀ and U₁. In option A, which terms are common is found by comparing
+  the topologies. In option C, it is the complement of the mask.
+- **Electrostatics.** U₀ and U₁ differ in the charges (q and q′), so two
+  charge sets are needed every step.
+  - On the same ranks, one pass handles both: each pair distance is computed
+    once, with two accumulators. In PME the B-spline weights are computed
+    once, both grids are spread, transformed together as one complex FFT and
+    interpolated in one pass.
+  - In separate rank groups, they are two PME sums.
+  - The potential of q′ at the QM atoms is the QM embedding, so the QM
+    provider gets it from the same pass
+    ([page 7](07-qm-ml-regions.md#9-long-range-electrostatics-the-supported-routes)).
+
+| Per step, MM → QM/MM | multisander today | option A or C, shared work done once |
+|---|---|---|
+| coordinate sets | 2, copied every step | 1 on the same ranks; 2 across rank groups |
+| neighbor lists | 2, built independently | 1, or built in tandem across groups |
+| bonded terms, Lennard-Jones | twice | once, plus L's few internal terms |
+| electrostatics | 2 PME sums | 1 pass with 2 charge sets on the same ranks; 2 PME sums across groups |
+| QM | once | once |
+| every λ, dU/dλ | from U₀ and U₁ | from U₀ and U₁ |
+
+When the QM calculation dominates (ab initio, DFT), these MM savings mostly
+buy fewer ranks and less memory, not a faster step. When it doesn't (DFTB, an
+ML potential), the MM part is a real fraction of the step, and doing the
+shared work once pays off directly.
+
+#### When a modified copy of the topology is the right thing
+
+The rule: **a subset is a view, changed values are a derived array, and a
+whole copy is an export.**
+- **Charges** change in value, so they are a derived array: the one real copy
+  option C makes, one per distinct mask.
+- **The end states differ in particles or in physical MM parameters** (atoms
+  appear, types or charges change for physical reasons). Then the topologies
+  really are different, or one topology holds every end state's particles
+  ([several end states in one topology](#several-end-states-in-one-topology-transformation-graphs)).
+  That isn't masking.
+- **A provider needs a whole topology in its own format**, for example an
+  external MM engine behind the plugin interface, or a legacy code. It gets a
+  copy built from the view, owned by that plugin, at setup.
+- **Files**, for comparison with sander or for a tool that expects an edited
+  prmtop: exported on request, clearly named, and never read back as the
+  system.
+
+#### Suggested choice: option C (term blocks as spans, one derived charge array per mask), with the shared work done once; option A only as an export
+
+**Why:** with the masks resolved into contiguous data at setup, options A and
+C have the same inner loops. With the shared work assigned once, they have
+the same step cost. Performance doesn't decide between them. What decides is
+where the knowledge lives:
+- In option C, the mask states which terms the QM replaces. The shared terms,
+  the shared neighbor list and the second charge array all follow from it on
+  every rank, with no second topology to keep consistent, broadcast, or
+  mistake for the molecule.
+- In option A, the same knowledge has to be recovered by comparing two
+  topologies.
+
+Option B's flags cost vectorization for a flexibility nobody uses. Option D
+needs the same views and loses precision to cancellation. Option A's copy
+stays useful as an exported file for checking the views against sander.
 
 ### Virtual sites: TIP4P/Ew and other extra-point models
 
@@ -717,6 +1029,7 @@ step. Keeping M in one shared topology avoids both.
 **Why:** with this split, every QM/MM case above is expressed without a
 second topology:
 - an MM → QM/MM change;
+- the MM terms the QM region replaces (a view per provider, not an edited copy);
 - a QM water with an M site;
 - link atoms;
 - different constraints.
