@@ -7,6 +7,7 @@
 1. [Who builds a plugin's neighbor list](#1-who-builds-a-plugins-neighbor-list)
 2. [The one documented format](#2-the-one-documented-format)
 3. [Neighbor lists in QM/MM: the embedding list](#3-neighbor-lists-in-qmmm-the-embedding-list)
+4. [Small systems: a box smaller than the cutoff allows](#4-small-systems-a-box-smaller-than-the-cutoff-allows)
 
 Each option has **Benefits**, **Limitations** and **Performance** lists and
 each decision ends with a **suggested choice** for discussion. Code samples are
@@ -226,6 +227,87 @@ fill_embedding(request, state.xyz, topology.charges, embed);         // virtual 
 keeps all geometry handling in the engine. QM plugins receive atoms and point
 charges and nothing else.
 
+## 4. Small systems: a box smaller than the cutoff allows
+
+> Moved here from [page 1](01-scope-and-roadmap.md) (its former section 5),
+> 2026-12-05, unchanged except for the links.
+
+Today's codes assume the **minimum image convention**: every particle
+interacts with at most one image of every other particle. That holds only
+while the cutoff is shorter than half the smallest width of the cell, so a
+small periodic system with a normal cutoff is refused ("box too small").
+The operator asked whether the new code should support explicit images or
+replication to get around this.
+
+```mermaid
+flowchart LR
+    Q{"cutoff < half the<br/>smallest cell width?"}
+    Q -->|yes| MI["minimum image:<br/>one image per pair"]
+    Q -->|no| R["refuse (today)"]
+    Q -->|no| IM["option B: loop over<br/>the image shifts in reach"]
+    Q -->|no| SC["option C: build a supercell<br/>large enough"]
+```
+
+### Option A: refuse, as today
+
+**Benefits**
+- Simplest; the neighbor list and every kernel stay minimum-image only.
+
+**Limitations**
+- Small test systems and small periodic QM or ML systems cannot be run with
+  realistic cutoffs.
+
+**Performance**
+- No cost.
+
+### Option B: explicit image shifts in the neighbor list
+
+Each pair entry carries the lattice shift of the image it means, and pairs
+are listed once for every image within the cutoff:
+
+```cpp
+struct PairEntry {
+    std::int32_t i, j;
+    std::array<std::int8_t, 3> shift;   // image of j: r_j + shift * box vectors
+};
+```
+
+**Benefits**
+- The state stays one copy of the cell; only the neighbor list knows about
+  images.
+- A particle can meet its own images, which a small box needs.
+- Large boxes are unaffected: every shift is zero, as today.
+
+**Limitations**
+- Every kernel that reads the list must apply the shift (it is one extra
+  vector add).
+- The real-space Ewald sum and any cutoff-based embedding must use the same
+  image list.
+
+**Performance**
+- Costs only when the box is small; the extra shift add is cheap.
+
+### Option C: replicate the cell into a supercell
+
+**Benefits**
+- The kernels stay minimum-image only; the supercell is just a bigger system.
+
+**Limitations**
+- The state is no longer the physical cell: replicas must be kept identical
+  (or forces summed back), and the output must be mapped back to the cell.
+- QM or ML plugins would see the replicated atoms as real atoms unless told
+  otherwise.
+
+**Performance**
+- The cost grows with the number of copies, all of them computed.
+
+### Suggested choice: option B, designed into the neighbor list from step 4
+
+**Why:** it keeps one copy of the state and confines images to the neighbor
+list, which this page owns. Adding the shift field when periodicity is first
+written (step 4) costs almost nothing; adding it later touches every kernel.
+Plugins receive the shifts through the documented format of section 2.
+
 ## What else it affects
 
 - [Page 2](02-data-structures.md): one neighbor list per system state;
@@ -237,3 +319,5 @@ charges and nothing else.
   embedding.
 - [Page 7](07-qm-ml-regions.md): link atoms and periodic images come
   from the same engine geometry code as the shifts in a neighbor list.
+- [Page 1](01-scope-and-roadmap.md): step 4 (periodicity) writes the shift
+  field from the start (section 4).

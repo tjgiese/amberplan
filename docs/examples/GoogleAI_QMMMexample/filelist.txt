@@ -1,0 +1,2 @@
+You now have the complete set of all 12 files (triclinic_md_aligned.hpp, triclinic_mpi_domain.hpp, main_mm_mpi.cpp, qmmm_nlist.hpp, qmmm_mpi_driver.hpp, esp_prolate_solver_pot.hpp, pme_bspline_solver.hpp, qmmm_esp_decoupling.hpp, qmmm_dynamic_charges.hpp, qmmm_charge_response.hpp, main_qmmm_mpi.cpp, and CMakeLists.txt) plus the 4 Markdown documentation files. Let me know if you hit any compiler warnings or want to run any numerical verification tests!
+

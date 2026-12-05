@@ -1,6 +1,6 @@
 # 1. Scope, scale and the roadmap
 
-> **Draft (2026-12-02), new page format.**
+> **Draft (2026-12-02), new page format; the map of the pages (section 3) added and the small-box question moved to page 6, 2026-12-05.**
 > **Decided (operator, 2026-11-30):**
 > - The first users are Amber developers, running pure MM, QM/MM,
 >   ML/MM and pure-ML simulations.
@@ -17,8 +17,7 @@
 2. [The first milestone's acceptance test](#2-the-first-milestones-acceptance-test)
 3. [The development order inside the first phases](#3-the-development-order-inside-the-first-phases)
 4. [An FFT library for PME](#4-an-fft-library-for-pme)
-5. [Small systems: a box smaller than the cutoff allows](#5-small-systems-a-box-smaller-than-the-cutoff-allows)
-6. [Barostats: Monte Carlo only, or also the virial-based ones](#6-barostats-monte-carlo-only-or-also-the-virial-based-ones)
+5. [Barostats: Monte Carlo only, or also the virial-based ones](#5-barostats-monte-carlo-only-or-also-the-virial-based-ones)
 
 Each decision ends with a **suggested choice** for discussion.
 
@@ -161,10 +160,65 @@ How the steps map onto the phases:
   weights and term masks, several systems per rank, two evaluation slots)
   enter the data structures, so the later steps do not retrofit them.
 
-Steps 5, 4 and 9 each carry an open question; sections 4–6 below discuss
-them.
+Steps 5 and 9 each carry an open question; sections 4 and 5 below discuss
+them until their pages are written. The open question of step 4 (a box
+smaller than the cutoff allows) has moved to
+[page 6](06-neighbor-lists.md), section 4.
+
+### How the design pages follow these steps
+
+The design pages follow the development order (being reorganized, 2026-12-05).
+Each page covers what one or two steps need, so a page relies only on the
+pages before it:
+- **Each consideration is discussed once,** on the earliest page it affects.
+  A consideration that affects several parts of the design is split: each
+  page discusses the part that is its own and links back to the earlier part.
+  For example, an MM → QM/MM change appears on the data-structures page (where
+  the replaced terms are stored), on the parallelization page (two rank
+  groups) and on the PME page (two charge sets in one pass).
+- **Every page ends with a tentative design:** one complete listing that adds
+  up the page's suggested choices. The later pages adopt it and build on it,
+  rather than sketching their own versions.
+
+| Page | Step | What it settles | Material now on |
+|------|------|-----------------|-----------------|
+| 1. Scope and roadmap | — | the phase order, the acceptance test, the development order, this map | this page |
+| 2. Data structures | 1 | topology, Hamiltonian and state; builders; what every later step stores | page 2; the data parts of page 4, sections 1–3 and 6 |
+| 3. Parallelization | 1 | ranks, groups and tasks; what is broadcast and what each rank builds; domain decomposition in outline | page 4, sections 7–8; page 5, sections 3, 7 and 8 |
+| 4. Reading the inputs | 2 | parm7, rst7, the input file, groupfiles, the command line, Python | page 3; page 4, sections 5 and 9 |
+| 5. Energy, forces and the plugin interface | 3, 8 | providers and how their energies and forces combine; the plugin interface | page 4, sections 2 and 4; page 7, sections 1–3; page 5, sections 1–2, 4–6 and 9 |
+| 6. Periodicity and neighbor lists | 4 | the neighbor list, image shifts, the lists plugins receive | page 6 (with the small-box question, moved there from this page) |
+| 7. PME and long-range electrostatics | 5 | PME, the FFT library, several charge sets, the long-range routes for QM | this page, section 4; page 7, sections 9 and 12 |
+| 8. Integrators, constraints and extra points | 6, 7 | time integrators, SHAKE and SETTLE, virtual sites | page 4, section 3 (virtual sites, constraints); mostly new |
+| 9. QM and ML regions | 8 | coupling, link atoms, several regions, the step schedule | page 7, sections 4–8 and 10–11 |
+| 10. Thermostats, barostats and ensembles | 9 | thermostats, barostats, replica exchange, protocols | this page, section 5; page 4 (protocols) |
+
+Until a page is rewritten, its material stays where it is now. Step 10 (the
+refactoring checkpoint) has no page of its own.
+
+### Which pages each use case touches
+
+Each row is one kind of simulation the design must serve. Each cell names
+what that simulation needs from one page, so the row shows every part of the
+design one consideration touches. "—" means nothing beyond plain MM.
+
+| Use case | Data | Parallel | Input | Energy, plugins | Neighbor lists | PME | Dynamics | QM/ML regions | Ensembles |
+|----------|------|----------|-------|-----------------|----------------|-----|----------|---------------|-----------|
+| Plain MM | topology as read, state, one vector per term | broadcast; domain decomposition later | parm7, rst7, input file | the MM provider | full list with image shifts | PME, FFT library | integrator, SHAKE, extra points | — | thermostat, MC barostat |
+| Several systems per rank | shared topology and Hamiltonian, one state each | a group holds several systems | several systems in one input | one plugin instance, several fragments | one list per state | one PME per state | — | — | replicas as systems |
+| Alchemical change of atoms (TI, FEP, MBAR) | every end state's particles in one topology; region annotations; control variables | λ windows in groups | regions; the groupfile converter | weights 1 − λ and λ; energies per provider; dU/dλ | — | charges per end state | — | — | λ exchange, MBAR output |
+| Parameter-interpolated TI (PITI) | parameter path (a builder); parameter view in the state | the view is rebuilt on each rank | the path | kernel variants that collect parameter sums | perturbed pairs in a short list | φ at the perturbed atoms | — | — | MBAR energies from the sums |
+| Replica exchange, nonequilibrium switching | λ, T and restraint centres in the state; two evaluation slots | exchanges between groups | — | trial evaluations | — | — | — | the plugin's state per slot | exchanges; protocols set λ(t) and add up the work |
+| QM/MM | the replaced MM terms in the builder's output; link atoms in the Hamiltonian | a QM task with its own ranks | `&qmmm` becomes a Hamiltonian | the plugin interface, fragments, embedding | the embedding list | the long-range routes | constraints in the QM region | one region, link atoms | — |
+| MM → QM/MM | one topology; kept and replaced term lists; two charge sets | the same ranks, or two groups building lists in tandem | two groupfile lines become one topology and two Hamiltonians | U₀ and U₁ from one pass | one shared list | two charge sets in one pass | — | — | every λ from U₀ and U₁ |
+| ML/MM, pure ML | the ML region as a named selection | an ML task | the model files | the ML plugin; library versions | the documented format, with shifts | — | — | ML regions | — |
+| Several QM regions, ONIOM | several region annotations, checked for conflicts | several QM tasks | the regions | weights that may be negative | — | composite Ewald | — | fixed-charge iteration; ONIOM | — |
 
 ## 4. An FFT library for PME
+
+> **Waits for its page:** this question moves to the page on PME and
+> long-range electrostatics (number 7 in the map, section 3) when that page is
+> written.
 
 PME needs 3-D FFTs of the charge grid. Step 5 uses an external library for
 now; the permanent library must have a non-viral open license, so a GPL
@@ -250,86 +304,11 @@ needed when domain decomposition arrives, and that is when to choose between
 a library (C) and own code (D). The license facts above should be confirmed
 before the choice is made.
 
-## 5. Small systems: a box smaller than the cutoff allows
+## 5. Barostats: Monte Carlo only, or also the virial-based ones
 
-Today's codes assume the **minimum image convention**: every particle
-interacts with at most one image of every other particle. That holds only
-while the cutoff is shorter than half the smallest width of the cell, so a
-small periodic system with a normal cutoff is refused ("box too small").
-The operator asked whether the new code should support explicit images or
-replication to get around this.
-
-```mermaid
-flowchart LR
-    Q{"cutoff < half the<br/>smallest cell width?"}
-    Q -->|yes| MI["minimum image:<br/>one image per pair"]
-    Q -->|no| R["refuse (today)"]
-    Q -->|no| IM["option B: loop over<br/>the image shifts in reach"]
-    Q -->|no| SC["option C: build a supercell<br/>large enough"]
-```
-
-### Option A: refuse, as today
-
-**Benefits**
-- Simplest; the neighbor list and every kernel stay minimum-image only.
-
-**Limitations**
-- Small test systems and small periodic QM or ML systems cannot be run with
-  realistic cutoffs.
-
-**Performance**
-- No cost.
-
-### Option B: explicit image shifts in the neighbor list
-
-Each pair entry carries the lattice shift of the image it means, and pairs
-are listed once for every image within the cutoff:
-
-```cpp
-struct PairEntry {
-    std::int32_t i, j;
-    std::array<std::int8_t, 3> shift;   // image of j: r_j + shift * box vectors
-};
-```
-
-**Benefits**
-- The state stays one copy of the cell; only the neighbor list knows about
-  images.
-- A particle can meet its own images, which a small box needs.
-- Large boxes are unaffected: every shift is zero, as today.
-
-**Limitations**
-- Every kernel that reads the list must apply the shift (it is one extra
-  vector add).
-- The real-space Ewald sum and any cutoff-based embedding must use the same
-  image list.
-
-**Performance**
-- Costs only when the box is small; the extra shift add is cheap.
-
-### Option C: replicate the cell into a supercell
-
-**Benefits**
-- The kernels stay minimum-image only; the supercell is just a bigger system.
-
-**Limitations**
-- The state is no longer the physical cell: replicas must be kept identical
-  (or forces summed back), and the output must be mapped back to the cell.
-- QM or ML plugins would see the replicated atoms as real atoms unless told
-  otherwise.
-
-**Performance**
-- The cost grows with the number of copies, all of them computed.
-
-### Suggested choice: option B, designed into the neighbor list from step 4
-
-**Why:** it keeps one copy of the state and confines images to the neighbor
-list, which [page 6](06-neighbor-lists.md) already owns. Adding the shift
-field when periodicity is first written (step 4) costs almost nothing; adding
-it later touches every kernel. How images interact with plugins belongs on
-page 6.
-
-## 6. Barostats: Monte Carlo only, or also the virial-based ones
+> **Waits for its page:** this question moves to the page on thermostats,
+> barostats and ensembles (number 10 in the map, section 3) when that page is
+> written.
 
 Barostats differ in what they need from the force providers:
 - A **Monte Carlo barostat** proposes a volume change, rescales the
@@ -381,5 +360,6 @@ runs whose providers all have it.
 ## What else it affects
 
 - Every page. This page orders their work.
-- [Page 6](06-neighbor-lists.md): image shifts in the neighbor list (section 5).
-- [Page 5](05-plugins-mpi-and-library-versions.md): a virial as a plugin capability (section 6).
+- [Page 6](06-neighbor-lists.md): image shifts in the neighbor list for small
+  boxes (its section 4, moved there from this page).
+- [Page 5](05-plugins-mpi-and-library-versions.md): a virial as a plugin capability (section 5).

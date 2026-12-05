@@ -1,0 +1,1 @@
+• qmmm_esp_decoupling.hpp: Defines the C++20 ScreeningKernel concept (eval_sr and self_energy_coeff) and templates PeriodicQMMMDecoupler<KernelT> so it works identically with both esp::ProlateKernel and pme::BSplinePMEKernel, analytically subtracting primary-cell QM–QM and embedded QM–MM reciprocal-mesh double counting (energy, forces, and 6-component triclinic virial).

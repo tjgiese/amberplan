@@ -1,0 +1,1 @@
+• triclinic_md_aligned.hpp: Implements the 32-byte cache-aligned PosType and ForceVec structs, arbitrary 3 × 3 TriclinicBox transforms (\(\mathbf{H}\) and \(\mathbf{H}^{-1}\)), spatial cell sorting (sort_and_build), the half-shell Verlet neighbor list builder, and the 4-way unrolled Lennard-Jones force and 6-component triclinic virial kernel (compute_lj_forces_unrolled4).

@@ -1,0 +1,2 @@
+• esp_prolate_solver_pot.hpp: Implements ProlateKernel (zero-th order Prolate Spheroidal Wave Function \(\psi _{0}\) window, analytical Fourier transform, and cubic-Hermite tabulated short-range screening), FFTWBatch1D (RAII wrapper around fftw_plan_many_dft from <fftw3.h>), and ESPProlateSolver (short-range PSWF Coulomb forces, distributed MPI_Alltoallv 3D slab/pencil FFTs, arbitrary triclinic Green's function convolution with 6-component virial, and single-pass inline mesh potential readout compute_reciprocal_space_with_potential).
+

@@ -8,6 +8,12 @@
 > [page 5 (plugins, MPI and library versions)](05-plugins-mpi-and-library-versions.md#7-tasks-that-share-ranks)
 > and with [page 3 (files, input, Python)](03-files-input-python.md); those
 > parts will be folded into this page or trimmed once this draft is agreed.
+>
+> **Being reorganized (2026-12-05):** the data parts of sections 1–3 and 6
+> (topology, Hamiltonian and state; control variables; end states and PITI;
+> the MM terms the QM region replaces; virtual sites; several systems per rank)
+> now live on [page 2](02-data-structures.md), with builders and annotations.
+> They will be removed here when this page is rewritten.
 
 This page is about runs that hold more than one system: alchemical free
 energy (several λ windows, two or more end states) and replica exchange. It asks what
@@ -777,7 +783,9 @@ for (const Bond& b : top.bonds) {
 
 A **view** here is a `std::span`: a pointer and a length into an array it
 doesn't own. A kernel that takes a span runs the same loop over the same
-contiguous memory as a kernel that takes the whole `std::vector`.
+contiguous memory as a kernel that takes the whole `std::vector`. The
+provider doesn't sort anything. The topology's term lists are ordered once at
+setup, and each provider holds spans into them.
 
 ```cpp
 // Setup, once, before the topology is shared: order each term list by region,
@@ -807,6 +815,29 @@ setup and held by the Hamiltonian as `shared_ptr<const std::vector<double>>`.
 With several masks (several QM regions, a transformation graph), the terms
 are ordered by which masks contain them, so each view is a short list of
 spans.
+
+What the ordering is and isn't:
+- **It happens once,** when the topology is finalized at setup, before it is
+  shared. It reorders the topology's own term lists in place. A view doesn't
+  sort or copy anything: making a span costs two numbers, a start and a
+  length.
+- **There is no copy of the terms.** The topology holds one bond list,
+  ordered [terms outside L | terms inside L]. The U₀ view covers the whole
+  list and the U₁ view covers the first block. Both point into the same
+  array.
+- **It isn't there to save time by skipping work.** L's few terms are a tiny
+  fraction of the list. It is there so that each term is computed once
+  without a branch in the loop. The first block is computed once and counts
+  for both U₀ and U₁; the second block counts for U₀ only. Excluding a few
+  terms with a test on every term would cost a branch on all of them, and
+  excluding them with a separate copy would cost memory.
+- **Only term lists are reordered, never atoms.** Atom indices, the
+  coordinate array and the charge arrays' indexing are the same in both
+  Hamiltonians. The nonbonded pair list is a list of atom pairs built from
+  the coordinates, so it doesn't depend on term order and both end states
+  share it. (A neighbor list may also sort atoms spatially for cache reuse.
+  That sort serves both end states alike, because they have the same
+  coordinates.)
 
 Both forms of section 2 use the same topology:
 - **two-system form:** system A's MM provider uses the U₀ view; system B's

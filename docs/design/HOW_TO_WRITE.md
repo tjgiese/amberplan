@@ -30,6 +30,20 @@ changed and why before committing.
 4. The other pages: they must stay consistent with each other. Page 2 (data
    structures) is approved and is the model for style and depth.
 
+## How the pages are ordered
+
+The pages follow the development order of
+[page 1](01-scope-and-roadmap.md#how-the-design-pages-follow-these-steps):
+each page covers what one or two development steps need, and relies only on
+the pages before it.
+- **Each consideration is discussed once,** on the earliest page it affects.
+  When a consideration affects several parts of the design, each page
+  discusses only the part that is its own and links back to the earlier part.
+  Page 1's use-case table shows where each part goes.
+- **Every page ends with a tentative design** (below) that the later pages
+  adopt. A later page that needs to change an earlier tentative design says so
+  and changes the earlier page too; the two never disagree.
+
 ## What every page contains, in this order
 
 1. **Title** `# N. <issue>`, then a short note block: draft status and date, and
@@ -43,7 +57,9 @@ changed and why before committing.
    operator's comments, add your own contributions, and say what the use case
    requires. It includes **at least one mermaid diagram** (a flowchart of the
    problem, or of the options to choose from). Do not label the operator's
-   comments "concerns".
+   comments "concerns". It starts with a short **"Adopted from earlier
+   pages"** list: what the page takes as given from the earlier tentative
+   designs, with links.
 5. **One section per decision.** Each has:
    - **the decision** in one sentence;
    - **the options**, one subsection each, every one with a small code sample
@@ -54,7 +70,14 @@ changed and why before committing.
      discussion, never a decision.
    Checklists that are not decisions (for example "what the methods require")
    may be a table plus code, without options.
-6. **What else it affects:** links to the other pages, with one line each.
+6. **Tentative design.** The page's suggested choices added up into one
+   complete design: a diagram, then one listing of the full structures and
+   interfaces, each member with a comment linking the section it comes from.
+   It must serve every use case the page's sections considered (check it
+   against page 1's use-case table), not only the case each snippet showed.
+   It ends with what the later pages still fill in. This is the part the later
+   pages adopt.
+7. **What else it affects:** links to the other pages, with one line each.
 
 Optional: a collapsible "C++ used on this page" box, for committee members who
 know only older C++, when the page uses newer features.
@@ -74,6 +97,9 @@ know only older C++, when the page uses newer features.
   kcal/mol/Å²").
 - Samples are illustrations, 5–30 lines, simplified to show one idea. Say so
   once per page.
+- **The tentative design is the exception:** it is proposed code, as long as
+  it needs to be, and complete enough that the later pages can build on it
+  (members, types, ownership; function bodies only where they explain a rule).
 
 ## Writing rules
 

@@ -12,7 +12,8 @@ people. Every page follows the same pattern:
   to discuss.
 
 Decided points are stated at the top of their page. The code samples are
-illustrations, simplified to show one idea, not proposed code.
+illustrations, simplified to show one idea, not proposed code, except each
+page's tentative design at the bottom.
 
 `ARCHITECTURE.md` is the earlier working record and will be revised later from
 these pages.
@@ -44,12 +45,12 @@ flowchart LR
 
 | # | Issue | Status |
 |---|-------|--------|
-| 1 | [Scope, scale and the roadmap](01-scope-and-roadmap.md) | rewritten (new format); development order added, 2026-12-02 |
-| 2 | [Data structures: topology, state and replicas](02-data-structures.md) | approved (new format), 2026-12-02 |
+| 1 | [Scope, scale and the roadmap](01-scope-and-roadmap.md) | rewritten (new format); development order added, 2026-12-02; map of the pages and use cases added, 2026-12-05 |
+| 2 | [Data structures: topology, Hamiltonian and state](02-data-structures.md) | approved 2026-12-02; reorganized for development step 1 with page 4's data parts, builders and annotations, and a tentative design, 2026-12-05 (draft) |
 | 3 | [Files, the existing tools, and Python](03-files-input-python.md) | rewritten (new format), 2026-12-02 |
 | 4 | [Multiple systems, QM/MM, and the input file](04-input-file-format.md) | draft, 2026-12-02; control variables and PITI added; masking the shared topology for QM/MM added 2026-12-04 |
 | 5 | [Plugins: the interface, MPI, and library versions](05-plugins-mpi-and-library-versions.md) | merged from pages 2, 5 and 6, 2026-12-02 |
-| 6 | [Neighbor lists between the engine and plugins](06-neighbor-lists.md) | rewritten (new format), 2026-12-02 |
+| 6 | [Neighbor lists between the engine and plugins](06-neighbor-lists.md) | rewritten (new format), 2026-12-02; small-box section moved here from page 1, 2026-12-05 |
 | 7 | [QM and ML regions: coupling, several regions, and long-range electrostatics](07-qm-ml-regions.md) | merged from pages 4, 7 and 8, 2026-12-02 |
 
 Archived pages (no longer maintained) are in [archive/](archive/README.md).
