@@ -139,7 +139,7 @@ Open questions:
   in fixed-charge MM needs one QM calculation per step. When there are several
   QM regions, or a polarizable force field, the pieces polarize each other:
   how should they exchange that response? Explained on
-  [design page 7](design/07-qm-ml-regions.md#8-several-qm-regions-or-a-polarizable-force-field).
+  [design page 9](design/09-qm-ml-regions.md#8-several-qm-regions-or-a-polarizable-force-field).
   Options (answer with one key, or "Other" in your own words):
   - **Q4-A** Each region is polarized by a fixed-charge analogue of the others (fitted charges, induced dipoles), iterated to self-consistency.
   - **Q4-B** Regions interact through exact atomic-orbital integrals (unclear between ab initio and semiempirical methods).

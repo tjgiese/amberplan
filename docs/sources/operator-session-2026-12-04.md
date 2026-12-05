@@ -76,3 +76,22 @@ design pages can paraphrase them faithfully. Typos are left as written.
 > How exactly does the proposed design calculate the derivative of the weight with respect to the control variable about the control value? The table and explanation reads like these things are numbers, but calculating the chain rule derivative would require a method-call, right? From which object/class? There's an idea being expressed, but it's hard to connect the idea to an actual, practical design
 
 > But the relationship isn't necessarily a linear combination of force rpoviders, right? It could be a softcore potential.
+
+## On starting page 3 and renaming the old pages (2026-12-05)
+
+> what stops us from making page 3?
+
+(The seat's question, for context: rename the old pages so each file carries
+its new number: old page 3 → `04-files-input-python.md`, old page 7 →
+`09-qm-ml-regions.md`, old page 4 → a folder of source pages, such as
+`docs/design/earlier/`?)
+
+> yes, rename them and start the outline
+
+> could you restate yoir question with some context. i dont understand
+
+(The seat's restated question, for context: should sections 9 (exchanges
+between groups) and 10 (sums over ranks) of the page 3 outline stay on page 3,
+or move to pages 10 and 5?)
+
+> keep both on page 3. please commit and push

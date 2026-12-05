@@ -3,7 +3,8 @@
 > **Draft (2026-12-05), reorganized for development step 1** (see
 > [page 1, the development order](01-scope-and-roadmap.md#how-the-design-pages-follow-these-steps)).
 > This page gathers every consideration that shapes the data structures: the
-> approved page 2 (operator, 2026-12-02) and the data parts of page 4. It ends
+> approved page 2 (operator, 2026-12-02) and the data parts of
+> [old page 4](earlier/old-04-input-file-format.md). It ends
 > with the [tentative design](#tentative-design) that the later pages adopt.
 >
 > **Decided:**
@@ -188,7 +189,7 @@ The suggestions assume what has already been decided:
   are designed so that several GPUs or nodes can be added later.
 - **Parallelism starts with MPI**, across nodes, later with domain
   decomposition. Section 13 keeps room for it from the start; the
-  parallelization page (page 3 in the new order) decides how the ranks
+  parallelization page (page 3) decides how the ranks
   communicate.
 - **GPU builds keep the work on the GPU.** Whatever can run on the GPU runs
   there. The state stays on the device between steps, and the host copy is
@@ -2461,15 +2462,15 @@ The rows of page 1's use-case table, and the members each one uses:
 
 - [Page 1](01-scope-and-roadmap.md): the use-case table's "Data" column is
   answered by the tentative design above.
-- Page 4, sections 1–3 and 6: their data parts now live here and will be
-  removed from page 4 when it is reorganized.
+- [Old page 4](earlier/old-04-input-file-format.md), sections 1–3 and 6:
+  their data parts now live here and will be removed from it.
 - [Page 5, plugins](05-plugins-mpi-and-library-versions.md): coordinates and
   forces cross the boundary as one pointer and one count (interleaved layout);
   plugins write into evaluation slots and report energies per force provider use.
 - [Page 6, neighbor lists](06-neighbor-lists.md): one neighbor list per
   state, in local indices; pair rules decide which pairs leave the shared
   list.
-- [Page 7, QM and ML regions](07-qm-ml-regions.md): regions are selections
+- [Page 9, QM and ML regions](09-qm-ml-regions.md): regions are selections
   in the topology; what a region replaces is a parameter builder's output.
 - GPU builds: the GPU side picks its own buffer layouts and converts at upload
   and download, like option C of section 2.

@@ -1,8 +1,15 @@
-# 3. Files, the existing tools, and Python
+# 4. Files, the existing tools, and Python
+
+> **Old page numbers.** This page has not yet been rewritten for the new
+> page order ([page 1, the development order](01-scope-and-roadmap.md#how-the-design-pages-follow-these-steps)). Until 2026-12-05 it was page 3.
+> Page numbers in its text are the old ones: old page 3 is now
+> [page 4](04-files-input-python.md), old page 4 is
+> [kept as a source](earlier/README.md), and old page 7 is now
+> [page 9](09-qm-ml-regions.md). The links point to the right files.
 
 > **Draft (2026-12-02), new page format.** The input format (systems,
 > Hamiltonians, groups, tasks, the groupfile converter) moved to
-> [page 4](04-input-file-format.md).
+> [old page 4](earlier/old-04-input-file-format.md).
 > **Decided (operator, 2026-11-30):**
 > - Read the existing parm7, rst7, NetCDF, DISANG and mdin files;
 >   a new JSON format replaces mdin, with a converter from mdin. The reader
@@ -179,7 +186,7 @@ Python.
 
 - [Page 2](02-data-structures.md): readers produce `Topology`, `State` and
   the `RunPlan`, then broadcast them.
-- [Page 4](04-input-file-format.md): the JSON format and the mdin/groupfile
+- [Old page 4](earlier/old-04-input-file-format.md): the JSON format and the mdin/groupfile
   converter.
 - [Page 6](06-neighbor-lists.md): 0-based indices inside the engine.
 - [Page 1](01-scope-and-roadmap.md): which formats the first milestone reads.

@@ -49,12 +49,20 @@ flowchart LR
 | # | Issue | Status |
 |---|-------|--------|
 | 1 | [Scope, scale and the roadmap](01-scope-and-roadmap.md) | rewritten (new format); development order added, 2026-12-02; map of the pages and use cases added, 2026-12-05 |
-| 2 | [Data structures: topology, Hamiltonian and state](02-data-structures.md) | approved 2026-12-02; reorganized for development step 1 with page 4's data parts, parameter builders and annotations, and a tentative design, 2026-12-05 (draft) |
-| 3 | [Files, the existing tools, and Python](03-files-input-python.md) | rewritten (new format), 2026-12-02 |
-| 4 | [Multiple systems, QM/MM, and the input file](04-input-file-format.md) | draft, 2026-12-02; control variables and PITI added; masking the shared topology for QM/MM added 2026-12-04 |
-| 5 | [Plugins: the interface, MPI, and library versions](05-plugins-mpi-and-library-versions.md) | merged from pages 2, 5 and 6, 2026-12-02 |
+| 2 | [Data structures: topology, Hamiltonian and state](02-data-structures.md) | approved 2026-12-02; reorganized for development step 1 with old page 4's data parts, parameter builders and annotations, and a tentative design, 2026-12-05 (draft) |
+| 3 | Parallelization | outline being written, 2026-12-05 ([drafts/03-parallelization-outline.md](drafts/03-parallelization-outline.md)) |
+| 4 | [Files, the existing tools, and Python](04-files-input-python.md) | rewritten (new format), 2026-12-02, as page 3; moved here 2026-12-05, to become "Reading the inputs" |
+| 5 | [Plugins: the interface, MPI, and library versions](05-plugins-mpi-and-library-versions.md) | merged from pages 2, 5 and 6, 2026-12-02; its MPI sections move to page 3 |
 | 6 | [Neighbor lists between the engine and plugins](06-neighbor-lists.md) | rewritten (new format), 2026-12-02; small-box section moved here from page 1, 2026-12-05 |
-| 7 | [QM and ML regions: coupling, several regions, and long-range electrostatics](07-qm-ml-regions.md) | merged from pages 4, 7 and 8, 2026-12-02 |
+| 7 | PME and long-range electrostatics | not yet written |
+| 8 | Integrators, constraints and extra points | not yet written |
+| 9 | [QM and ML regions: coupling, several regions, and long-range electrostatics](09-qm-ml-regions.md) | merged from pages 4, 7 and 8, 2026-12-02, as page 7; moved here 2026-12-05 |
+| 10 | Thermostats, barostats and ensembles | not yet written |
+
+Pages 4, 5, 6 and 9 are not yet rewritten for the new order; page numbers in
+their text are the old ones (each says so at the top). Old page 4 (multiple
+systems, QM/MM, and the input file) is kept as a source in
+[earlier/](earlier/README.md) until its material has moved to the new pages.
 
 Archived pages (no longer maintained) are in [archive/](archive/README.md).
 

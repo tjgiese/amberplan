@@ -1,9 +1,16 @@
 # 5. Plugins: the interface, MPI, and library versions
 
+> **Old page numbers.** This page has not yet been rewritten for the new
+> page order ([page 1, the development order](01-scope-and-roadmap.md#how-the-design-pages-follow-these-steps)).
+> Page numbers in its text are the old ones: old page 3 is now
+> [page 4](04-files-input-python.md), old page 4 is
+> [kept as a source](earlier/README.md), and old page 7 is now
+> [page 9](09-qm-ml-regions.md). The links point to the right files.
+
 > **Draft (2026-12-02), new page format.** Merged on 2026-12-02 from three
 > earlier pages: the plugin interface, MPI rank groups, and ML library
 > versions. Builds on [page 2 (data structures)](02-data-structures.md) and
-> [page 4 (multiple systems, QM/MM, input)](04-input-file-format.md). The
+> [old page 4 (multiple systems, QM/MM, input)](earlier/old-04-input-file-format.md). The
 > user-facing side of MPI (groups, tasks, virtual rank ranges in the input)
 > is on page 4; this page covers what happens underneath.
 
@@ -390,7 +397,7 @@ struct EvalResult {
 **Why:** the request type is the natural unit of the plugin interface anyway:
 it is what `amb_eval` receives. Building it on the MM side keeps link-atom
 placement and charge handling in the engine, where it was decided they
-belong ([page 7](07-qm-ml-regions.md#7-link-atoms-decided)). Plugins see only
+belong ([page 9](09-qm-ml-regions.md#7-link-atoms-decided)). Plugins see only
 atoms and point charges. That is also exactly why TIP4P M sites cause no
 trouble: they arrive as embedding charges, never as atoms.
 
@@ -931,13 +938,13 @@ honest), and a wrong guess shows up as a crash at load or a slow run.
 - [Page 2, data structures](02-data-structures.md): coordinates and forces
   cross as the interleaved arrays; plugin specs ride the broadcast; instances
   follow the "resources are recreated" rule.
-- [Page 4, multiple systems, QM/MM and the input](04-input-file-format.md):
+- [Old page 4, multiple systems, QM/MM and the input](earlier/old-04-input-file-format.md):
   fragments are the `ProviderUse`s of the systems' Hamiltonians; groups,
   tasks and virtual rank ranges are set there, and tasks decide which ranks
   create which instance; tasks may overlap (section 7).
 - [Page 6, neighbor lists](06-neighbor-lists.md): the neighbor list crosses
   as offsets plus indices; whether a plugin wants it is a capability.
-- [Page 7, QM and ML regions](07-qm-ml-regions.md): each QM region is a
+- [Page 9, QM and ML regions](09-qm-ml-regions.md): each QM region is a
   fragment; mutual polarization between regions shapes what a request holds;
   several QM regions run on separate or overlapping tasks.
 - Executables: one build per stack multiplies the build matrix; workers add a

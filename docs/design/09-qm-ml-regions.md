@@ -1,9 +1,16 @@
-# 7. QM and ML regions: coupling, several regions, and long-range electrostatics
+# 9. QM and ML regions: coupling, several regions, and long-range electrostatics
+
+> **Old page numbers.** This page has not yet been rewritten for the new
+> page order ([page 1, the development order](01-scope-and-roadmap.md#how-the-design-pages-follow-these-steps)). Until 2026-12-05 it was page 7.
+> Page numbers in its text are the old ones: old page 3 is now
+> [page 4](04-files-input-python.md), old page 4 is
+> [kept as a source](earlier/README.md), and old page 7 is now
+> [page 9](09-qm-ml-regions.md). The links point to the right files.
 
 > **Draft (2026-12-02), new page format.** Merged on 2026-12-02 from three
 > earlier pages: regions and coupling schemes, several QM regions and
 > polarizable force fields, and long-range electrostatics with QM and ML
-> regions. Builds on [page 4](04-input-file-format.md), where a system's
+> regions. Builds on [old page 4](earlier/old-04-input-file-format.md), where a system's
 > energy model is its **Hamiltonian**: a list of force providers, each with a
 > selection, the MM terms it replaces, a weight and a rank task; and on
 > [page 5](05-plugins-mpi-and-library-versions.md) (fragments, requests,
@@ -729,7 +736,7 @@ use mechanical embedding.
 
 ## What else it affects
 
-- [Page 4](04-input-file-format.md): providers, term masks, weights, tasks;
+- [Old page 4](earlier/old-04-input-file-format.md): providers, term masks, weights, tasks;
   virtual-site force spreading; the long-range route is a run setting of the
   QM provider; each QM region is a provider with its own selection and task,
   so option A of section 8 lets regions run at the same time on separate rank

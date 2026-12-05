@@ -1,18 +1,25 @@
-# 4. Multiple systems, QM/MM, and the input file
+# Old page 4: Multiple systems, QM/MM, and the input file
+
+> **Kept as a source (2026-12-05).** This was page 4 until the pages were put
+> in development order. Its material is being split over the new pages, as
+> [page 1's map](../01-scope-and-roadmap.md#how-the-design-pages-follow-these-steps)
+> shows; once every part has moved, this page goes. Page numbers in its text
+> are the old ones: old page 3 is now [page 4](../04-files-input-python.md)
+> and old page 7 is now [page 9](../09-qm-ml-regions.md).
 
 > **Draft (2026-12-02, section 3 extended 2026-12-04).** Written from the
 > operator's comments of 2026-12-02 and 2026-12-04
 > (`docs/sources/operator-session-2026-12-02.md`,
 > `docs/sources/operator-session-2026-12-04.md`). It overlaps with
 > the MPI sections of
-> [page 5 (plugins, MPI and library versions)](05-plugins-mpi-and-library-versions.md#7-tasks-that-share-ranks)
-> and with [page 3 (files, input, Python)](03-files-input-python.md); those
+> [page 5 (plugins, MPI and library versions)](../05-plugins-mpi-and-library-versions.md#7-tasks-that-share-ranks)
+> and with [page 4 (files, input, Python)](../04-files-input-python.md); those
 > parts will be folded into this page or trimmed once this draft is agreed.
 >
 > **Being reorganized (2026-12-05):** the data parts of sections 1–3 and 6
 > (topology, Hamiltonian and state; control variables; end states and PITI;
 > the MM terms the QM region replaces; virtual sites; several systems per rank)
-> now live on [page 2](02-data-structures.md), with builders and annotations.
+> now live on [page 2](../02-data-structures.md), with builders and annotations.
 > They will be removed here when this page is rewritten.
 
 This page is about runs that hold more than one system: alchemical free
@@ -33,7 +40,7 @@ among the parts of each system.
 8. [Assigning ranks inside a group to tasks](#8-assigning-ranks-inside-a-group-to-tasks)
 9. [The new input format](#9-the-new-input-format)
 
-As on [page 2](02-data-structures.md), each option has **Benefits**,
+As on [page 2](../02-data-structures.md), each option has **Benefits**,
 **Limitations** and **Performance** lists, and each decision ends with a
 **suggested choice** for discussion. Code samples are modern C++ (C++20):
 data in standard containers, owning pointers as smart pointers, raw pointers
@@ -56,7 +63,7 @@ This follows from how sander and pmemd are built:
   expensive one (MM with ab initio QM), all of its ranks run the same code.
   The QM part might use hundreds of cores while the MM part scales to about 32.
 
-In C++ a system is an object ([page 2](02-data-structures.md)), so none of
+In C++ a system is an object ([page 2](../02-data-structures.md)), so none of
 these limits is necessary. QM/MM adds one more question that the pure-MM
 programs never had to answer: two systems can contain **the same atoms but a
 different energy model**. In an MM → QM/MM free-energy calculation, the end
@@ -705,7 +712,7 @@ What the edit does, written as data:
 |------|-----------------|---------------------------------------------|
 | bonded terms inside the QM region removed | the bond, angle and dihedral lists | a contiguous block of each term list (terms ordered by region at setup) |
 | QM–QM and QM–MM electrostatics removed | the charges seen by the pairs and by PME | a second charge array with L's charges set to zero. PME sums over all charges at once, so pairs can't be skipped there |
-| nonbonded pairs inside L removed ([page 7](07-qm-ml-regions.md#1-regions-and-couplings-as-providers)) | the pairs between L's atoms | left out of the shared pair list; U₀ adds them back in a small loop over L |
+| nonbonded pairs inside L removed ([page 9](../09-qm-ml-regions.md#1-regions-and-couplings-as-providers)) | the pairs between L's atoms | left out of the shared pair list; U₀ adds them back in a small loop over L |
 | Lennard-Jones between L and its environment kept | nothing | — |
 | boundary charge redistribution (link atoms) | the values of a few MM charges | the same second charge array |
 
@@ -885,7 +892,7 @@ h.providers.push_back({qm_plugin("dftb"), L,   TermMask::none(), Weight::constan
 ```
 
 This is the subtractive (ONIOM) composition of
-[page 7](07-qm-ml-regions.md#2-additive-and-subtractive-composition).
+[page 9](../09-qm-ml-regions.md#2-additive-and-subtractive-composition).
 
 **Benefits**
 - The main MM provider never masks anything.
@@ -946,7 +953,7 @@ case.)
   - In separate rank groups, they are two PME sums.
   - The potential of q′ at the QM atoms is the QM embedding, so the QM
     provider gets it from the same pass
-    ([page 7](07-qm-ml-regions.md#9-long-range-electrostatics-the-supported-routes)).
+    ([page 9](../09-qm-ml-regions.md#9-long-range-electrostatics-the-supported-routes)).
 
 | Per step, MM → QM/MM | multisander today | option A or C, shared work done once |
 |---|---|---|
@@ -1318,7 +1325,7 @@ everything and integrates. Tasks may also overlap: a rank can belong to several 
 runs one after another in the order the input lists them (the same order on
 every rank, so collectives stay matched). For example, MM on ranks 0–7 and QM
 on ranks 0–127. Then the code above becomes one split per task.
-[Page 5](05-plugins-mpi-and-library-versions.md#7-tasks-that-share-ranks) discusses the trade-off.
+[Page 5](../05-plugins-mpi-and-library-versions.md#7-tasks-that-share-ranks) discusses the trade-off.
 
 **Benefits**
 - Each provider runs at the rank count it scales to.
@@ -1424,20 +1431,20 @@ structure, so the engine has one code path.
 
 ## What else it affects
 
-- [Page 2, data structures](02-data-structures.md): systems are objects; the
+- [Page 2, data structures](../02-data-structures.md): systems are objects; the
   topology and the Hamiltonian are shared read-only through
   `shared_ptr<const ...>`; the plan and the Hamiltonian's polymorphic
   providers are broadcast with the member visitor and the pointer rules. The
   control variables and a PITI parameter view are state; perturbed terms get
   their own type entries in page 2's per-term tables.
-- [Page 3, files, input and Python](03-files-input-python.md): the file
+- [Page 4, files, input and Python](../04-files-input-python.md): the file
   formats and the Python interface; the input-format part moves here.
-- [Page 5, plugins](05-plugins-mpi-and-library-versions.md): a provider
+- [Page 5, plugins](../05-plugins-mpi-and-library-versions.md): a provider
   receives its task's communicator, reports its energy separately and accepts
   a λ weight; QM plugins receive real atoms plus embedding charges, never
   virtual sites.
-- [Page 5, the MPI sections](05-plugins-mpi-and-library-versions.md#7-tasks-that-share-ranks):
+- [Page 5, the MPI sections](../05-plugins-mpi-and-library-versions.md#7-tasks-that-share-ranks):
   groups and tasks here are the user-facing side of the rank groups discussed
   there.
-- [Page 7, QM and ML regions](07-qm-ml-regions.md): each QM region is
+- [Page 9, QM and ML regions](../09-qm-ml-regions.md): each QM region is
   a provider in the Hamiltonian with its own selection and task.

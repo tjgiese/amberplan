@@ -34,9 +34,10 @@ across nodes as the scale target; developers as the first users, with all
 four kinds of simulation in view. The other pages add one constraint on the
 order. Some features must be in the core from the first phase, because adding
 them later would mean rewriting every kernel:
-- **λ-weighted force providers and term masks** (pages 4 and 7);
-- **several systems per rank** (page 4);
-- **two evaluation slots** (page 4).
+- **λ-weighted force providers and term masks**
+  ([page 2](02-data-structures.md), sections 4–6);
+- **several systems per rank** (page 2, section 10);
+- **two evaluation slots** (page 2, section 11).
 
 This page proposes a phase order that respects that constraint.
 
@@ -189,17 +190,20 @@ pages before it:
 | Page | Step | What it settles | Material now on |
 |------|------|-----------------|-----------------|
 | 1. Scope and roadmap | — | the phase order, the acceptance test, the development order, this map | this page |
-| 2. Data structures | 1 | topology, Hamiltonian and state; parameter builders; what every later step stores | page 2; the data parts of page 4, sections 1–3 and 6 |
-| 3. Parallelization | 1 | ranks, groups and tasks; what is broadcast and what each rank builds; domain decomposition in outline | page 4, sections 7–8; page 5, sections 3, 7 and 8 |
-| 4. Reading the inputs | 2 | parm7, rst7, the input file, groupfiles, the command line, Python | page 3; page 4, sections 5 and 9 |
-| 5. Energy, forces and the plugin interface | 3, 8 | force providers and how their energies and forces combine; the plugin interface | page 4, sections 2 and 4; page 7, sections 1–3; page 5, sections 1–2, 4–6 and 9 |
+| 2. Data structures | 1 | topology, Hamiltonian and state; parameter builders; what every later step stores | page 2; the data parts of [old page 4](earlier/old-04-input-file-format.md), sections 1–3 and 6 |
+| 3. Parallelization | 1 | ranks, groups and tasks; what is broadcast and what each rank builds; domain decomposition in outline | [old page 4](earlier/old-04-input-file-format.md), sections 7–8; page 5, sections 3, 7 and 8 |
+| 4. Reading the inputs | 2 | parm7, rst7, the input file, groupfiles, the command line, Python | [old page 3](04-files-input-python.md) (now in the page 4 file); [old page 4](earlier/old-04-input-file-format.md), sections 5 and 9 |
+| 5. Energy, forces and the plugin interface | 3, 8 | force providers and how their energies and forces combine; the plugin interface | [old page 4](earlier/old-04-input-file-format.md), sections 2 and 4; [old page 7](09-qm-ml-regions.md), sections 1–3; page 5, sections 1–2, 4–6 and 9 |
 | 6. Periodicity and neighbor lists | 4 | the neighbor list, image shifts, the lists plugins receive | page 6 (with the small-box question, moved there from this page) |
-| 7. PME and long-range electrostatics | 5 | PME, the FFT library, several charge sets, the long-range routes for QM | this page, section 4; page 7, sections 9 and 12 |
-| 8. Integrators, constraints and extra points | 6, 7 | time integrators, SHAKE and SETTLE, virtual sites | page 4, section 3 (virtual sites, constraints); mostly new |
-| 9. QM and ML regions | 8 | coupling, link atoms, several regions, the step schedule | page 7, sections 4–8 and 10–11 |
-| 10. Thermostats, barostats and ensembles | 9 | thermostats, barostats, replica exchange, protocols | this page, section 5; page 4 (protocols) |
+| 7. PME and long-range electrostatics | 5 | PME, the FFT library, several charge sets, the long-range routes for QM | this page, section 4; [old page 7](09-qm-ml-regions.md), sections 9 and 12 |
+| 8. Integrators, constraints and extra points | 6, 7 | time integrators, SHAKE and SETTLE, virtual sites | [old page 4](earlier/old-04-input-file-format.md), section 3 (virtual sites, constraints); mostly new |
+| 9. QM and ML regions | 8 | coupling, link atoms, several regions, the step schedule | [old page 7](09-qm-ml-regions.md) (now in the page 9 file), sections 4–8 and 10–11 |
+| 10. Thermostats, barostats and ensembles | 9 | thermostats, barostats, replica exchange, protocols | this page, section 5; [old page 4](earlier/old-04-input-file-format.md) (protocols) |
 
-Until a page is rewritten, its material stays where it is now. Step 10 (the
+Until a page is rewritten, its material stays where it is now. The old pages
+3 and 7 have already moved to their new numbers, 4 and 9, and old page 4,
+whose material goes to several new pages, is kept as a source in
+[earlier/](earlier/README.md). Step 10 (the
 refactoring checkpoint) has no page of its own.
 
 ### Which pages each use case touches

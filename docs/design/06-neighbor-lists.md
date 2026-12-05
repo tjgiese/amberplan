@@ -1,5 +1,12 @@
 # 6. Neighbor lists between the engine and plugins
 
+> **Old page numbers.** This page has not yet been rewritten for the new
+> page order ([page 1, the development order](01-scope-and-roadmap.md#how-the-design-pages-follow-these-steps)).
+> Page numbers in its text are the old ones: old page 3 is now
+> [page 4](04-files-input-python.md), old page 4 is
+> [kept as a source](earlier/README.md), and old page 7 is now
+> [page 9](09-qm-ml-regions.md). The links point to the right files.
+
 > **Draft (2026-12-02), new page format.** Builds on
 > [page 2](02-data-structures.md) (interleaved coordinates, one state per
 > system) and [page 5](05-plugins-mpi-and-library-versions.md) (plugins, fragments, requests).
@@ -312,12 +319,12 @@ Plugins receive the shifts through the documented format of section 2.
 
 - [Page 2](02-data-structures.md): one neighbor list per system state;
   `NeighborList` is the example of a class with an invariant.
-- [Page 4](04-input-file-format.md): several systems per rank means several
+- [Old page 4](earlier/old-04-input-file-format.md): several systems per rank means several
   lists per rank, one per system.
 - [Page 5](05-plugins-mpi-and-library-versions.md): "wants a neighbor list"
   and its cutoff are capabilities; the request carries the list view and the
   embedding.
-- [Page 7](07-qm-ml-regions.md): link atoms and periodic images come
+- [Page 9](09-qm-ml-regions.md): link atoms and periodic images come
   from the same engine geometry code as the shifts in a neighbor list.
 - [Page 1](01-scope-and-roadmap.md): step 4 (periodicity) writes the shift
   field from the start (section 4).
