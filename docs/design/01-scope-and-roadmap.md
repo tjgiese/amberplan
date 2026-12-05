@@ -190,15 +190,15 @@ pages before it:
 | Page | Step | What it settles | Material now on |
 |------|------|-----------------|-----------------|
 | 1. Scope and roadmap | — | the phase order, the acceptance test, the development order, this map | this page |
-| 2. Data structures | 1 | topology, Hamiltonian and state; parameter builders; what every later step stores | page 2; the data parts of [old page 4](earlier/old-04-input-file-format.md), sections 1–3 and 6 |
-| 3. Parallelization | 1 | ranks, groups and tasks; what is broadcast and what each rank builds; domain decomposition in outline | [old page 4](earlier/old-04-input-file-format.md), sections 7–8; page 5, sections 3, 7 and 8 |
-| 4. Reading the inputs | 2 | parm7, rst7, the input file, groupfiles, the command line, Python | [old page 3](04-files-input-python.md) (now in the page 4 file); [old page 4](earlier/old-04-input-file-format.md), sections 5 and 9 |
-| 5. Energy, forces and the plugin interface | 3, 8 | force providers and how their energies and forces combine; the plugin interface | [old page 4](earlier/old-04-input-file-format.md), sections 2 and 4; [old page 7](09-qm-ml-regions.md), sections 1–3; page 5, sections 1–2, 4–6 and 9 |
-| 6. Periodicity and neighbor lists | 4 | the neighbor list, image shifts, the lists plugins receive | page 6 (with the small-box question, moved there from this page) |
-| 7. PME and long-range electrostatics | 5 | PME, the FFT library, several charge sets, the long-range routes for QM | this page, section 4; [old page 7](09-qm-ml-regions.md), sections 9 and 12 |
-| 8. Integrators, constraints and extra points | 6, 7 | time integrators, SHAKE and SETTLE, virtual sites | [old page 4](earlier/old-04-input-file-format.md), section 3 (virtual sites, constraints); mostly new |
-| 9. QM and ML regions | 8 | coupling, link atoms, several regions, the step schedule | [old page 7](09-qm-ml-regions.md) (now in the page 9 file), sections 4–8 and 10–11 |
-| 10. Thermostats, barostats and ensembles | 9 | thermostats, barostats, replica exchange, protocols | this page, section 5; [old page 4](earlier/old-04-input-file-format.md) (protocols) |
+| [2. Data structures](02-data-structures.md) | 1 | topology, Hamiltonian and state; parameter builders; what every later step stores | page 2; the data parts of [old page 4](earlier/old-04-input-file-format.md), sections 1–3 and 6 |
+| [3. Parallelization](03-parallelization.md) | 1 | ranks, groups and tasks; what is broadcast and what each rank builds; domain decomposition in outline | page 3 (written 2026-12-05, from [old page 4](earlier/old-04-input-file-format.md), sections 7–8, and page 5, sections 3, 7 and 8) |
+| [4. Reading the inputs](04-files-input-python.md) | 2 | parm7, rst7, the input file, groupfiles, the command line, Python | [old page 3](04-files-input-python.md) (now in the page 4 file); [old page 4](earlier/old-04-input-file-format.md), sections 5 and 9 |
+| [5. Energy, forces and the plugin interface](05-plugins-mpi-and-library-versions.md) | 3, 8 | force providers and how their energies and forces combine; the plugin interface | [old page 4](earlier/old-04-input-file-format.md), sections 2 and 4; [old page 7](09-qm-ml-regions.md), sections 1–3; page 5, sections 1–2, 4–6 and 9 |
+| [6. Periodicity and neighbor lists](06-neighbor-lists.md) | 4 | the neighbor list, image shifts, the lists plugins receive | page 6 (with the small-box question, moved there from this page) |
+| [7. PME and long-range electrostatics](07-pme-long-range.md) | 5 | PME, the FFT library, several charge sets, the long-range routes for QM | this page, section 4; [old page 7](09-qm-ml-regions.md), sections 9 and 12 |
+| [8. Integrators, constraints and extra points](08-integrators-constraints-extra-points.md) | 6, 7 | time integrators, SHAKE and SETTLE, virtual sites | [old page 4](earlier/old-04-input-file-format.md), section 3 (virtual sites, constraints); mostly new |
+| [9. QM and ML regions](09-qm-ml-regions.md) | 8 | coupling, link atoms, several regions, the step schedule | [old page 7](09-qm-ml-regions.md) (now in the page 9 file), sections 4–8 and 10–11 |
+| [10. Thermostats, barostats and ensembles](10-thermostats-barostats-ensembles.md) | 9 | thermostats, barostats, replica exchange, protocols | this page, section 5; [old page 4](earlier/old-04-input-file-format.md) (protocols) |
 
 Until a page is rewritten, its material stays where it is now. The old pages
 3 and 7 have already moved to their new numbers, 4 and 9, and old page 4,
@@ -226,9 +226,9 @@ design one consideration touches. "—" means nothing beyond plain MM.
 
 ## 4. An FFT library for PME
 
-> **Waits for its page:** this question moves to the page on PME and
-> long-range electrostatics (number 7 in the map, section 3) when that page is
-> written.
+> **Waits for its page:** this question moves to
+> [page 7, PME and long-range electrostatics](07-pme-long-range.md) when that
+> page is written.
 
 PME needs 3-D FFTs of the charge grid. Step 5 uses an external library for
 now; the permanent library must have a non-viral open license, so a GPL
@@ -317,9 +317,9 @@ before the choice is made.
 
 ## 5. Barostats: Monte Carlo only, or also the virial-based ones
 
-> **Waits for its page:** this question moves to the page on thermostats,
-> barostats and ensembles (number 10 in the map, section 3) when that page is
-> written.
+> **Waits for its page:** this question moves to
+> [page 10, thermostats, barostats and ensembles](10-thermostats-barostats-ensembles.md)
+> when that page is written.
 
 Barostats differ in what they need from the force providers:
 - A **Monte Carlo barostat** proposes a volume change, rescales the

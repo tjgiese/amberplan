@@ -95,3 +95,11 @@ between groups) and 10 (sums over ranks) of the page 3 outline stay on page 3,
 or move to pages 10 and 5?)
 
 > keep both on page 3. please commit and push
+
+## On writing page 3 (2026-12-05)
+
+> go ahead and write page 3
+
+> also, is there suppose to be pages 7 and 8? There are missing pages
+
+> just add all the pages, then commit and push

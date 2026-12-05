@@ -6,6 +6,9 @@
 > [page 4](04-files-input-python.md), old page 4 is
 > [kept as a source](earlier/README.md), and old page 7 is now
 > [page 9](09-qm-ml-regions.md). The links point to the right files.
+>
+> Sections 3, 7 and 8 are now on [page 3](03-parallelization.md) (sections 4,
+> 3 and 8 there) and will be removed from this page when it is rewritten.
 
 > **Draft (2026-12-02), new page format.** Merged on 2026-12-02 from three
 > earlier pages: the plugin interface, MPI rank groups, and ML library

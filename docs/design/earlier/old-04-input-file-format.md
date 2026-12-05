@@ -6,6 +6,9 @@
 > shows; once every part has moved, this page goes. Page numbers in its text
 > are the old ones: old page 3 is now [page 4](../04-files-input-python.md)
 > and old page 7 is now [page 9](../09-qm-ml-regions.md).
+>
+> Sections 7 and 8 are now sections 1 and 2 of
+> [page 3](../03-parallelization.md).
 
 > **Draft (2026-12-02, section 3 extended 2026-12-04).** Written from the
 > operator's comments of 2026-12-02 and 2026-12-04

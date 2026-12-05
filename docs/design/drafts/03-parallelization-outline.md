@@ -1,6 +1,7 @@
 # Outline: the new page 3, "Parallelization" (development step 1)
 
-> Outline for review, 2026-12-05. Headings with one or two lines each. The
+> Outline for review, 2026-12-05; [page 3](../03-parallelization.md) was
+> written from it the same day. Headings with one or two lines each. The
 > page is written from this outline once it is agreed. The source of each
 > section is in brackets; **new** marks material that is on no page yet.
 >

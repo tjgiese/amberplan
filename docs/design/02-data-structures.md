@@ -189,7 +189,7 @@ The suggestions assume what has already been decided:
   are designed so that several GPUs or nodes can be added later.
 - **Parallelism starts with MPI**, across nodes, later with domain
   decomposition. Section 13 keeps room for it from the start; the
-  parallelization page (page 3) decides how the ranks
+  parallelization page ([page 3](03-parallelization.md)) decides how the ranks
   communicate.
 - **GPU builds keep the work on the GPU.** Whatever can run on the GPU runs
   there. The state stays on the device between steps, and the host copy is
@@ -1122,7 +1122,7 @@ and U₁ from one evaluation, every λ and dU/dλ = U₁ − U₀ come at no cos
 the question is only how much of the work behind U₀ and U₁ is done once. In
 option C the data states it: block 0 and the Lennard-Jones pairs are computed
 once and count for both; the pair list is shared because the coordinates are.
-How two rank groups build that list in tandem is on the parallelization page,
+How the ranks share that work is on [page 3](03-parallelization.md#7-work-shared-by-an-mm--qmmm-pair),
 and the two charge sets in one PME pass are on the PME page.
 
 ### Suggested choice: option C
@@ -1570,7 +1570,7 @@ QM water with an M site, link atoms, and different constraints.
 struct Group {
     std::string name;
     std::vector<System> systems;          // each with its own state; shared topology and Hamiltonians
-    // its ranks, communicators and tasks: the parallelization page
+    // its ranks, communicators and tasks: page 3
 };
 
 auto top = std::make_shared<const Topology>(read_parm7("complex.parm7"));
@@ -1603,8 +1603,8 @@ for (auto& sys : g.systems) step(sys);  // stepped in turn, or batched on a GPU
 
 **Why:** it removes the one-system-per-process limit, the main reason
 groupfiles exist, and costs nothing when the user asks for one system per
-group. How many ranks a group gets, and how its ranks divide the work, is the
-parallelization page's question.
+group. How many ranks a group gets, and how its ranks divide the work, is
+[page 3](03-parallelization.md)'s question.
 
 ## 11. What an evaluation produces, and two evaluation slots
 
@@ -2063,7 +2063,7 @@ void rebuild_local_terms(const MmParameters& mm, const LocalAtoms& atoms,
 - Rebuilding the local term lists is a pass over the terms near this rank's
   region, at each migration (every 10–20 steps), not every step.
 - Communication per step is only the ghost coordinates and the ghost forces
-  (the parallelization page).
+  ([page 3](03-parallelization.md)).
 
 ### Option C: terms travel with their atoms
 
@@ -2339,7 +2339,7 @@ struct ForceProviderUse {
     std::size_t charge_set = 0;                         // which charges its electrostatics sees
     std::size_t particles  = 0;                         // QM/ML force providers: a selection in the topology
     Weight      weight;
-    std::string task;                                   // which rank task runs it: the parallelization page
+    std::string task;                                   // which rank task runs it (page 3, section 2)
 };
 
 struct QmMmCoupling {                                   // link atoms and embedding: the QM regions page
@@ -2411,13 +2411,14 @@ struct System {
 struct Group {
     std::string name;
     std::vector<System> systems;                        // several per rank (section 10)
-    // ranks, communicators, tasks: the parallelization page
+    // its communicator and tasks: page 3's tentative design
 };
 
-struct Run {
-    std::vector<std::shared_ptr<const Topology>>    topologies;    // each broadcast once
-    std::vector<std::shared_ptr<const Hamiltonian>> hamiltonians;  // each broadcast once
-    std::vector<Group> groups;
+struct Run {                                            // as one rank holds it (page 3, section 4)
+    std::vector<std::shared_ptr<const Topology>>    topologies;    // each sent once to every group that uses it
+    std::vector<std::shared_ptr<const Hamiltonian>> hamiltonians;  // likewise; null where this rank's group has no use
+    Group group;                                                   // a rank belongs to exactly one group
+    // the run plan and the leaders' communicator: page 3's tentative design
 };
 ```
 
@@ -2439,9 +2440,10 @@ The rows of page 1's use-case table, and the members each one uses:
 
 ### What the later pages fill in
 
-- **The parallelization page:** groups' ranks and communicators, tasks, the
-  halo exchange of ghost coordinates and forces, and the rule for which rank
-  computes a term that spans two ranks.
+- **[Page 3, parallelization](03-parallelization.md):** groups' ranks and
+  communicators, tasks, the work division among ranks, and, in outline, the
+  halo exchange and the rule for which rank computes a term that spans two
+  ranks (written 2026-12-05).
 - **The input page:** how the input names systems, selections, parameter builders,
   control variables and the edge of a transformation graph; the parm7 and
   groupfile readers that fill `Topology`.

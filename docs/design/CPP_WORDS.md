@@ -11,8 +11,10 @@
 [Container](#container) ·
 [Handle](#handle) ·
 [Invariant](#invariant) ·
+[Move-only type](#move-only-type) ·
 [Owning pointer](#owning-pointer) ·
 [Polymorphic](#polymorphic) ·
+[RAII](#raii) ·
 [Raw pointer](#raw-pointer) ·
 [Reference](#reference) ·
 [Serialization](#serialization) ·
@@ -105,6 +107,30 @@ hide their members.
 **Closest in Fortran:** `private` components of a derived type, changed only
 by the module's own procedures.
 
+## Move-only type
+
+A type whose objects can be handed on (**moved**) but not copied. Moving
+gives the resource to the new object and leaves the old one empty. The
+`Communicator` of [page 3](03-parallelization.md) is move-only: a copy would
+give two objects that both believe they must free the same MPI communicator.
+
+```cpp
+Communicator(const Communicator&) = delete;               // no copies: a compile error
+Communicator(Communicator&& o) noexcept                   // a move: o is left empty
+    : comm_(std::exchange(o.comm_, MPI_COMM_NULL)) {}
+```
+
+`std::unique_ptr` (an [owning pointer](#owning-pointer)) is move-only for
+the same reason.
+
+**What it is for:** a resource has exactly one owner at any time, and the
+compiler checks it.
+
+**Closest in Fortran:** `call move_alloc(from, to)`, which hands an
+allocatable array to another variable and leaves `from` unallocated. An MPI
+communicator in sander is an integer that any code can copy; freeing it once
+is left to the programmer.
+
 ## Owning pointer
 
 A pointer that frees the object it points to automatically when the object is
@@ -135,6 +161,21 @@ another rank needs a tag that says which kind it is
 ([page 2](02-data-structures.md), section 12).
 
 **Closest in Fortran:** a `class(base_type)` variable (Fortran 2003).
+
+## RAII
+
+"Resource acquisition is initialization": an object takes a resource when it
+is created and gives it back in its destructor, when the object goes away, at
+the end of its scope or when its owner is freed. A `std::vector` frees its
+memory this way, a file object closes its file, and the `Communicator` of
+[page 3](03-parallelization.md) calls `MPI_Comm_free`.
+
+**What it is for:** the release is never forgotten, also when a function
+returns early or stops with an error.
+
+**Closest in Fortran:** an `allocatable` local array, deallocated
+automatically when the routine returns; for derived types, a final procedure
+(Fortran 2003).
 
 ## Raw pointer
 
