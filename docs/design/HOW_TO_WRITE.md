@@ -116,6 +116,11 @@ know only older C++, when the page uses newer features.
 
 ## Writing rules
 
+- **A question from the operator about a page means the page is unclear.**
+  The operator reads the pages as the other planners will: what is unclear to
+  the operator is unclear to them. Write the answer into the page, in words
+  for its readers, and only then tell the operator where it went. An answer
+  given only in the reply leaves the page as unclear as before.
 - Plain words, short sentences; define each term the first time.
   The readers are Amber developers, not software designers. A design word of
   our own (force provider, parameter builder, ...) gets its own paragraph, on
