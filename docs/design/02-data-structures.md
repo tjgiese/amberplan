@@ -544,12 +544,36 @@ The CPU MM force provider owns the copy. At every neighbor-list rebuild
 order; every step it gathers the coordinates in that order and scatters the
 forces back.
 
+A **slot** (type `Slot`) is an atom's position in the working copy: slot 0
+is the first entry of every packed array, slot 1 the second, and so on, in
+the sorted order. It is a third way to number the same atoms, next to the
+**global id** (`AtomId`, the atom's index in the topology) and the **local
+index** (`LocalIdx`, its place in a rank's state arrays, section 13). The
+working copy, its neighbor list and its term lists use slots only; the
+`SortedOrder` translates between slots and global ids in both directions.
+For example, six atoms that the sort puts in the order 3, 0, 5, 1, 4, 2 give
+
+| slot `s` | 0 | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|
+| `global_id[s]` (the atom in slot `s`) | 3 | 0 | 5 | 1 | 4 | 2 |
+
+| global id `g` | 0 | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|
+| `slot_of[g]` (the slot of atom `g`) | 1 | 3 | 5 | 0 | 4 | 2 |
+
+An atom this rank does not compute has `slot_of[g] == kNoSlot`. `Slot` is a
+32-bit unsigned integer, not a 64-bit index: the neighbor list stores one per
+pair, so 4 bytes instead of 8 halve its size, and 4 billion slots per rank is
+far more than any rank holds. (The evaluation slots of section 11 are a
+different thing: two result buffers per state.)
+
 ```cpp
 using Slot = std::uint32_t;                          // a position in the packed copy
+constexpr Slot kNoSlot = ~Slot{0};                   // "this atom has no slot here"
 
 struct SortedOrder {                                 // rebuilt with the neighbor list
     std::vector<AtomId> global_id;                   // slot -> global id
-    std::vector<Slot>   slot_of;                     // global id -> slot (or none)
+    std::vector<Slot>   slot_of;                     // global id -> slot, or kNoSlot
 };
 
 // Cells of about half the cutoff; atoms ordered by cell index (or along a
@@ -565,8 +589,10 @@ the kernels read) is rebuilt together with the order: the rule of
 
 #### Variant C1: 32-byte records per atom (the Google AI example)
 
-The Google AI example's layout. x, y and z take 24 bytes; the fourth 8-byte
-slot holds the atom's value the pair loop needs most. [`alignas`](CPP_WORDS.md#alignas)(32)
+The Google AI example's layout. (The loops below index atoms by
+[slot](#the-order-in-space-shared-by-both-variants), their position in the
+working copy.) x, y and z take 24 bytes; the fourth 8-byte
+field holds the atom's value the pair loop needs most. [`alignas`](CPP_WORDS.md#alignas)(32)
 places each record on a 32-byte boundary. Two records fill one
 64-byte cache line, and no record straddles two lines.
 
@@ -720,9 +746,9 @@ the LAMMPS documentation of `atom_modify`
   and is what the example code does. A benchmark of the first Lennard-Jones
   plus real-space Coulomb kernel, on the acceptance test's systems, settles
   it.
-- **What fills the fourth slot** (C1): the charge, with the LJ type in a
+- **What fills the fourth field** (C1): the charge, with the LJ type in a
   parallel array (as above), or the LJ type, with the charge in a parallel
-  array. The kernel needs both; the slot should hold the one read in the
+  array. The kernel needs both; the field should hold the one read in the
   innermost arithmetic.
 - **The order in space:** plain cell order, or a space-filling curve
   (Morton or Hilbert order), which keeps more neighbors close in memory.
@@ -3005,11 +3031,12 @@ never seen outside the MM kernels. Both variants are listed because the
 benchmark of section 2 chooses between them.
 
 ```cpp
-using Slot = std::uint32_t;                             // a position in the working copy
+using Slot = std::uint32_t;                             // a position in the working copy (section 2)
+constexpr Slot kNoSlot = ~Slot{0};                      // an atom this rank does not compute
 
 struct SortedOrder {                                    // rebuilt with the neighbor list
     std::vector<AtomId> global_id;                      // slot -> global id (sorted by cell; ties by id)
-    std::vector<Slot>   slot_of;                        // global id -> slot
+    std::vector<Slot>   slot_of;                        // global id -> slot, or kNoSlot
 };
 
 // Variant C1: 32-byte records per atom (the Google AI example)
