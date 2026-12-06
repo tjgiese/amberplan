@@ -17,8 +17,9 @@ changed and why before committing.
 ## Sources (read these before writing)
 
 1. `docs/ARCHITECTURE.md`: the earlier working record, to be revised later
-   from these pages. A point marked decided there is shown as decided, with
-   the decision, at the top of its page. Never present it as open. Do not cite
+   from these pages. A point marked decided there is listed under the page's
+   **starting assumptions (for discussion)**, after the options, and is as
+   open to discussion as they are. Do not cite
    its question numbers: the pages are standalone discussion pages.
 2. `docs/sources/`: the operator's own words (prompts, session comments,
    answers). Use them to write the introduction: paraphrase and reword them,
@@ -28,7 +29,9 @@ changed and why before committing.
 3. `docs/examples/`: code sketches supplied for discussion (ideas, not
    templates).
 4. The other pages: they must stay consistent with each other. Page 2 (data
-   structures) is approved and is the model for style and depth.
+   structures) is the model for style and depth. No page is approved: every
+   page is discussion material for the planners, and its suggested choices
+   are proposals.
 
 ## How the pages are ordered
 
@@ -46,8 +49,9 @@ the pages before it.
 
 ## What every page contains, in this order
 
-1. **Title** `# N. <issue>`, then a short note block: draft status and date, and
-   any **decided** points stated with their decision.
+1. **Title** `# N. <issue>`, then a short note block: draft status and date,
+   and that the page is discussion material (no starting assumptions here:
+   nobody has seen the options yet).
 2. **A numbered list of the page's sections** (one per decision).
 3. **The page's conventions:** a sentence saying that each option has
    Benefits, Limitations and Performance lists and each decision ends with a
@@ -70,14 +74,23 @@ the pages before it.
      discussion, never a decision.
    Checklists that are not decisions (for example "what the methods require")
    may be a table plus code, without options.
-6. **Tentative design.** The page's suggested choices added up into one
+   Each section has a **"How other MD packages do it"** part before its
+   suggested choice: how GROMACS, LAMMPS and sander/pmemd handle the
+   question, each fact checked against the package's own documentation and
+   linked, then how the options compare. Leave out what could not be checked.
+6. **Starting assumptions (for discussion).** What the suggestions take as
+   given (the earlier "decided" points), each with the sections that depend
+   on it.
+7. **Tentative design.** It opens with a table naming the option suggested
+   for each section's question, and says that the design is that combination:
+   a different option in a row changes the parts that cite its section. The page's suggested choices added up into one
    complete design: a diagram, then one listing of the full structures and
    interfaces, each member with a comment linking the section it comes from.
    It must serve every use case the page's sections considered (check it
    against page 1's use-case table), not only the case each snippet showed.
    It ends with what the later pages still fill in. This is the part the later
    pages adopt.
-7. **What else it affects:** links to the other pages, with one line each.
+8. **What else it affects:** links to the other pages, with one line each.
 
 Optional: a collapsible "C++ used on this page" box, for committee members who
 know only older C++, when the page uses newer features.

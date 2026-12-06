@@ -6,6 +6,7 @@
 > sander or pmemd. The code samples are simplified; the design pages hold the
 > real declarations.
 
+[alignas](#alignas) ·
 [Base class](#base-class) ·
 [const](#const) ·
 [Container](#container) ·
@@ -25,6 +26,23 @@
 [View](#view) ·
 [Virtual call](#virtual-call) ·
 [Virtual function](#virtual-function)
+
+## alignas
+
+Tells the compiler to place every object of a type at an address that is a
+multiple of the given number of bytes. `alignas(32)` on a 32-byte record
+puts each record at the start of a 32-byte block, so one aligned 256-bit
+vector load reads it, and no record straddles two 64-byte cache lines
+(`PackedAtom`, [page 2, section 2](02-data-structures.md#2-coordinates-velocities-and-forces)).
+`static_assert(sizeof(PackedAtom) == 32)` makes the build fail if the record
+ever grows. Fortran has no portable equivalent; compilers offer directives
+such as `!DIR$ ATTRIBUTES ALIGN`.
+
+```cpp
+struct alignas(32) PackedAtom { double x, y, z, q; };   // starts on a 32-byte boundary
+static_assert(sizeof(PackedAtom) == 32);
+std::vector<PackedAtom> atoms(n);                        // every element aligned (C++17 and later)
+```
 
 ## Base class
 

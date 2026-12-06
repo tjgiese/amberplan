@@ -3,18 +3,19 @@
 > **Draft (2026-12-05), reorganized for development step 1** (see
 > [page 1, the development order](01-scope-and-roadmap.md#how-the-design-pages-follow-these-steps)).
 > This page gathers every consideration that shapes the data structures: the
-> approved page 2 (operator, 2026-12-02) and the data parts of
+> first page 2 (discussed with the operator, 2026-12-02) and the data parts of
 > [old page 4](earlier/old-04-input-file-format.md). It ends
 > with the [tentative design](#tentative-design) that the later pages adopt.
 >
-> **Decided:**
-> - CPU first, in double precision, with several GPUs and nodes added later;
->   multi-node domain decomposition is the scale target (operator,
->   2026-11-30).
-> - QM and ML regions are fixed at setup.
-> - The engine places link atoms.
->
-> **Approved on 2026-12-02 and carried over:** interleaved coordinates
+> **Discussion material, not decisions.** The suggested choices below are
+> proposals for the planners to discuss; none is approved. The
+> [starting assumptions](#starting-assumptions-for-discussion) they rest on
+> are listed after the sections, and the
+> [tentative design](#tentative-design) names the option suggested for each
+> question. Each section compares its question with how GROMACS, LAMMPS and
+> sander/pmemd handle it, where their documentation could be checked
+> (sections 5, 6, 11 and 12 have no comparison yet). Carried over from
+> the first page 2 (2026-12-02): interleaved coordinates
 > (section 2, which gains one option), one vector per term of small [structs](CPP_WORDS.md#struct-and-class)
 > (section 3), members listed once for MPI (section 12), public data for
 > passive structs (section 14).
@@ -34,7 +35,9 @@
 13. [Atom indices when the atoms are divided among ranks](#13-atom-indices-when-the-atoms-are-divided-among-ranks)
 14. [Private members and accessors, or public data](#14-private-members-and-accessors-or-public-data)
 
-Then the [tentative design](#tentative-design): the structures above in one
+Then the [starting assumptions](#starting-assumptions-for-discussion) the
+suggestions rest on, and the [tentative design](#tentative-design): the
+suggested option of each question, and the structures they give in one
 listing.
 
 Each option has **Benefits**, **Limitations** and **Performance** lists, and
@@ -47,7 +50,7 @@ sections 1–14 are illustrations, simplified to show one idea. The tentative de
 proposed code, complete enough for the later pages to build on.
 
 **C++ words used on this page,** each defined on the
-[C++ words page](CPP_WORDS.md): [base class](CPP_WORDS.md#base-class), [const](CPP_WORDS.md#const),
+[C++ words page](CPP_WORDS.md): [alignas](CPP_WORDS.md#alignas), [base class](CPP_WORDS.md#base-class), [const](CPP_WORDS.md#const),
 [container](CPP_WORDS.md#container), [handle](CPP_WORDS.md#handle), [invariant](CPP_WORDS.md#invariant),
 [owning pointer](CPP_WORDS.md#owning-pointer), [polymorphic](CPP_WORDS.md#polymorphic),
 [raw pointer](CPP_WORDS.md#raw-pointer), [reference](CPP_WORDS.md#reference),
@@ -183,21 +186,11 @@ weight. The tentative design at the bottom of this page shows all three.
 
 ### The use case these choices serve
 
-The suggestions assume what has already been decided:
+The suggestions have to meet two requirements. They also rest on a few
+starting assumptions (CPU first, MPI, fixed regions, ...), which are listed
+[after the sections](#starting-assumptions-for-discussion), once the options
+they affect have been shown.
 
-- **A CPU implementation first**, in double precision. The data structures
-  are designed so that several GPUs or nodes can be added later.
-- **Parallelism starts with MPI**, across nodes, later with domain
-  decomposition. Section 13 keeps room for it from the start; the
-  parallelization page ([page 3](03-parallelization.md)) decides how the ranks
-  communicate.
-- **GPU builds keep the work on the GPU.** Whatever can run on the GPU runs
-  there. The state stays on the device between steps, and the host copy is
-  refreshed only when needed: for output, for a CPU-only force provider, or
-  for a checkpoint.
-- **The topology is read once.** Rank 0 reads the input and sends it to the
-  other ranks. It does not change during the run: regions are fixed at setup
-  (decided).
 - **High performance is a requirement.** Where convenience and speed conflict
   in the inner loops, speed wins. Outside the inner loops (setup, I/O,
   orchestration), clarity wins.
@@ -240,7 +233,7 @@ std::vector<System> replicas(8);           // eight full copies of everything
 
 ### Option B: a shared, read-only topology and one state per replica
 
-The approved page 2 (2026-12-02):
+The first page 2 (2026-12-02) proposed:
 
 ```cpp
 struct System {
@@ -274,7 +267,7 @@ for (double T : {300.0, 310.0, 321.0, 332.0})
 | Part | Holds | Changes during the run? | Shared between systems? |
 |------|-------|------------------------|-------------------------|
 | **Topology** | the input as read: every particle (real atoms and virtual sites), names, atomic numbers, masses, charges, types, bonded terms, MM parameters, exclusions, molecules, named selections ("ligand", "QM water", each ligand of a transformation graph) | no; after setup it is the record of the input | yes, when the input is the same |
-| **Hamiltonian** | the **parameter builders** (the recipe: QM regions, alchemical end states, REST2 scaling, PITI paths) and the **MM Hamiltonian parameters** they produce (the term lists and charges the MM kernels actually use); the force providers (which method acts on which selection, and with which weight of which control variable); restraints; the QM/MM coupling (embedding, link atoms); the control variables it declares | no (built once at setup; regions are fixed, decided) | yes, when the energy model is the same |
+| **Hamiltonian** | the **parameter builders** (the recipe: QM regions, alchemical end states, REST2 scaling, PITI paths) and the **MM Hamiltonian parameters** they produce (the term lists and charges the MM kernels actually use); the force providers (which method acts on which selection, and with which weight of which control variable); restraints; the QM/MM coupling (embedding, link atoms); the control variables it declares | no (built once at setup; regions are fixed, a [starting assumption](#starting-assumptions-for-discussion)) | yes, when the energy model is the same |
 | **State** | coordinates, velocities, box, temperature, time, the current values of the control variables (λ, …), evaluation results; derived: neighbor list, parameter view | yes | never |
 
 ```cpp
@@ -352,6 +345,34 @@ Sharing follows from the table:
   arrays could be released, or shared with a plain-MM Hamiltonian. That is a
   memory detail, not a design point.
 
+### How other MD packages do it
+
+- **GROMACS** joins everything before the run: `gmx grompp` reads the
+  topology (`.top`), the coordinates (`.gro` or `.pdb`) and the run parameters
+  (`.mdp`) and writes one binary run input file (`.tpr`), "the sole input file
+  for the MD program". The topology, the parameters and the state are
+  separated inside the program, not in the files.
+- **LAMMPS** stores the per-atom data with the atoms: coordinates,
+  velocities, forces, type and, depending on the atom style, charge, molecule
+  id and the bonds, angles, dihedrals and impropers. The force-field
+  coefficients are stored per type in the pair, bond, angle, ... styles
+  (`bond_coeff` sets them for each bond type).
+- **sander and pmemd** read the topology and its parameters from the prmtop
+  (parm7) file and the coordinates from a separate restart file (inpcrd,
+  rst7); the prmtop holds no coordinates. Inside the program the prmtop is
+  also the Hamiltonian, which is why QM/MM edits it (section 5).
+
+None of the three keeps a Hamiltonian apart from the topology, as option C
+does. The closest is GROMACS's free-energy topology, which carries a second
+(B) set of parameters next to the first (sections 7 and 8). The three run
+one energy model per simulation; option C's split is what lets several
+Hamiltonians share one topology on one rank (section 10).
+
+Sources: [gmx grompp](https://manual.gromacs.org/current/onlinehelp/gmx-grompp.html);
+[LAMMPS atom_style](https://docs.lammps.org/atom_style.html),
+[bond_coeff](https://docs.lammps.org/bond_coeff.html);
+[Amber file formats](https://ambermd.org/FileFormats.php).
+
 ### Suggested choice: option C
 
 **Why:** QM/MM free-energy calculations need two systems with identical
@@ -369,7 +390,8 @@ with.
 arrays (`x[n]`, `y[n]`, `z[n]`, the structure-of-arrays or SoA layout), or
 as one array of 3n numbers in which each atom's x, y and z sit next to each
 other (`x0 y0 z0 x1 y1 z1 ...`, called "interleaved" here)? The same choice
-applies to velocities and forces.
+applies to velocities and forces. And do the CPU MM kernels work on that
+array directly, or on their own packed copy, sorted in space (option C)?
 
 The architecture draft started from the rule "favor SoA", the usual advice for
 GPU codes. For the CPU side that deserves a second look:
@@ -483,61 +505,276 @@ loop. A `std::span` does the same job with a length attached.
 - With the GPU-resident design, the GPU layout conversion happens only on
   output steps. Its cost is small.
 
-### Option C: interleaved in the state, plus a packed copy owned by the nonbonded kernel
+### Option C: interleaved in the state, plus a packed, spatially sorted copy owned by the CPU MM kernels
 
-This option comes from the Google AI example code
-(`docs/examples/GoogleAI_QMMMexample/`, `MM_KERNELS.md`). Each atom's
-position and its type (or charge) sit in one 32-byte record, aligned so that
-two atoms fill a 64-byte cache line and no record straddles two lines. Forces
-get their own 32-byte records; velocities and global ids stay in separate
-arrays because the pair loop never reads them ("hot" and "cold" data apart).
+The state keeps option B's interleaved array, in topology order: that is what
+files, plugins, MPI and the QM and ML codes read. The CPU MM force provider
+keeps its own working copy of the atoms it computes, in a layout chosen for
+its pair loops and bonded terms, in the same way a GPU code keeps its own
+device buffers. The idea comes from the Google AI example code
+(`docs/examples/GoogleAI_QMMMexample/`, `MM_KERNELS.md`), which packs each
+atom into a 32-byte record and sorts the atoms in space before it builds its
+neighbor list. Two things make the copy faster to work on than the state:
 
-```cpp
-struct alignas(32) PackedAtom { double x, y, z; std::int32_t type, pad; };   // 32 bytes
-struct alignas(32) PackedForce { double fx, fy, fz, pad; };                    // 32 bytes
+- **Order in space.** The atoms are sorted by the cell of space they sit in,
+  so atoms that are neighbors in space are neighbors in memory. A pair loop
+  then reads mostly from cache lines it has just used, instead of jumping
+  across the whole array as it does in topology order.
+- **A layout made for SIMD.** Each atom's data sits in an aligned block that
+  one vector load can read, with nothing the pair loop does not need ("hot"
+  data in the copy; velocities, masses and global ids stay in the state, the
+  "cold" data).
 
-class NonbondedKernel {                 // owns its layout, like a GPU buffer
-public:
-    void refresh(std::span<const double> xyz, std::span<const int> types);   // every step
-    void add_forces_to(std::span<double> force) const;                       // back to 3n doubles
-private:
-    std::vector<PackedAtom>  atoms_;    // derived from the state, never sent or written
-    std::vector<PackedForce> forces_;
-};
+```mermaid
+flowchart LR
+    S["State (option B)<br/>xyz: topology order<br/>x0 y0 z0 | x1 y1 z1 ..."]
+    O["order: packed slot → global id<br/>(sorted by cell, rebuilt with<br/>the neighbor list)"]
+    W["CPU MM working copy<br/>packed, sorted in space<br/>variant C1: 32-byte records<br/>variant C2: GROMACS-style clusters"]
+    K["pair and bonded kernels<br/>(packed slots only)"]
+    F["forces: packed → state's<br/>force array (+=)"]
+    S -->|"gather, every step"| W
+    O --> W
+    W --> K --> F
 ```
 
+#### The order in space, shared by both variants
+
+The CPU MM force provider owns the copy. At every neighbor-list rebuild
+(every 10–20 steps) it sorts the atoms it computes by cell and records the
+order; every step it gathers the coordinates in that order and scatters the
+forces back.
+
+```cpp
+using Slot = std::uint32_t;                          // a position in the packed copy
+
+struct SortedOrder {                                 // rebuilt with the neighbor list
+    std::vector<AtomId> global_id;                   // slot -> global id
+    std::vector<Slot>   slot_of;                     // global id -> slot (or none)
+};
+
+// Cells of about half the cutoff; atoms ordered by cell index (or along a
+// space-filling curve). Ties are broken by global id, so the order, and with
+// it the order in which forces are added, is the same on every run.
+SortedOrder sort_by_cell(const AtomArrays& atoms, std::span<const AtomId> mine,
+                         const Box& box, double cell_size);
+```
+
+Everything indexed by packed slot (the neighbor list, the bonded term lists
+the kernels read) is rebuilt together with the order: the rule of
+[section 13](#13-atom-indices-when-the-atoms-are-divided-among-ranks).
+
+#### Variant C1: 32-byte records per atom (the Google AI example)
+
+The Google AI example's layout. x, y and z take 24 bytes; the fourth 8-byte
+slot holds the atom's value the pair loop needs most. [`alignas`](CPP_WORDS.md#alignas)(32)
+places each record on a 32-byte boundary. Two records fill one
+64-byte cache line, and no record straddles two lines.
+
+```cpp
+struct alignas(32) PackedAtom {
+    double x, y, z;
+    double q;                   // charge; the LJ type is in a parallel array (or the
+};                              // other way round: see "What still has to be chosen")
+static_assert(sizeof(PackedAtom) == 32);
+
+struct alignas(32) PackedForce { double fx, fy, fz, pad; };     // 32 bytes
+
+struct PackedAtoms {                         // variant C1's working copy
+    std::vector<PackedAtom>   atom;          // one per slot
+    std::vector<std::int32_t> lj_type;       // one per slot: row of the LJ table
+    std::vector<PackedForce>  force;         // one per slot, zeroed every step
+};
+
+// The pair loop: a CSR neighbor list in packed slots, each pair once (j > i).
+void nonbonded(PackedAtoms& w, const NeighborCsr& nl, const LjTable& lj) {
+    for (Slot i = 0; i < nl.n_rows(); ++i) {
+        const PackedAtom ai = w.atom[i];
+        double fx = 0, fy = 0, fz = 0;
+        for (Slot j : nl.row(i)) {
+            const PackedAtom aj = w.atom[j];               // one aligned 32-byte load
+            const double dx = ai.x - aj.x, dy = ai.y - aj.y, dz = ai.z - aj.z;
+            const double g = pair_force(dx * dx + dy * dy + dz * dz, ai.q * aj.q,
+                                        lj(w.lj_type[i], w.lj_type[j]));
+            fx += g * dx;  fy += g * dy;  fz += g * dz;
+            w.force[j].fx -= g * dx;  w.force[j].fy -= g * dy;  w.force[j].fz -= g * dz;
+        }
+        w.force[i].fx += fx;  w.force[i].fy += fy;  w.force[i].fz += fz;
+    }
+}
+```
+
+`NeighborCsr` (one row of neighbor slots per atom) and `LjTable` (the
+Lennard-Jones parameters by pair of types) belong to the neighbor-list and
+energy pages; `pair_force` stands for the real-space Lennard-Jones plus
+Coulomb force divided by r.
+
+How SIMD uses it: the inner loop takes 4 neighbors at a time (AVX2, 4
+doubles per register). Four aligned record loads and a 4 × 4 transpose give
+one register of x values, one of y, one of z and one of charges for the 4
+neighbors; the force arithmetic then runs on whole registers. The forces of
+the 4 neighbors are written back the same way, transposed.
+
+#### Variant C2: GROMACS-style clusters of W atoms, SoA inside each cluster
+
+The layout GROMACS's CPU kernels use. The sorted atoms are cut into small
+clusters of W atoms (W = the SIMD width: 4 doubles for AVX2, 8 for
+AVX-512); inside a cluster, x, y, z and q are each W contiguous values, so a
+cluster's coordinates are loaded straight into registers with no transpose.
+The neighbor list holds pairs of clusters, not pairs of atoms, and the
+kernel computes all W × W atom pairs of a cluster pair at once.
+
+```cpp
+constexpr int W = 4;                                     // AVX2, double precision
+
+struct alignas(64) Cluster {                             // W atoms close in space: 128 bytes
+    std::array<double, W> x, y, z, q;                    // 4 vector loads, no transpose
+};                                                       // padding atoms: q = 0
+struct alignas(64) ClusterForce { std::array<double, W> fx, fy, fz; };
+
+struct ClusterPair {
+    std::uint32_t i, j;                                  // cluster indices
+    std::uint32_t mask;                                  // W*W bits: which atom pairs count
+};                                                       // (exclusions, i == j, each pair once)
+
+struct Clusters {                                        // variant C2's working copy
+    std::vector<Cluster>                     cluster;    // ceil(n / W), last one padded
+    std::vector<std::array<std::int32_t, W>> lj_type;    // per cluster; padding atoms: an inert type
+    std::vector<ClusterForce>                force;
+    std::vector<ClusterPair>                 pairs;      // the cluster-pair list
+};
+
+void nonbonded(Clusters& w, const LjTable& lj) {
+    for (const ClusterPair& p : w.pairs) {
+        const Cluster& ci = w.cluster[p.i];
+        const Cluster& cj = w.cluster[p.j];
+        for (int a = 0; a < W; ++a)                      // each i atom against all W j atoms:
+            for (int b = 0; b < W; ++b) {                // the b loop is one SIMD operation
+                if (!(p.mask >> (a * W + b) & 1u)) continue;   // a SIMD kernel masks instead
+                const double dx = ci.x[a] - cj.x[b], dy = ci.y[a] - cj.y[b],
+                             dz = ci.z[a] - cj.z[b];
+                const double g = pair_force_cut(dx * dx + dy * dy + dz * dz,   // 0 beyond
+                                                ci.q[a] * cj.q[b],              // the cutoff
+                                                lj(w.lj_type[p.i][a], w.lj_type[p.j][b]));
+                w.force[p.i].fx[a] += g * dx;  w.force[p.j].fx[b] -= g * dx;
+                w.force[p.i].fy[a] += g * dy;  w.force[p.j].fy[b] -= g * dy;
+                w.force[p.i].fz[a] += g * dz;  w.force[p.j].fz[b] -= g * dz;
+            }
+    }
+}
+```
+
+An atom's place in the copy is cluster `slot / W`, lane `slot % W`, so the
+bonded kernels and the force scatter can still address single atoms.
+
+#### Comparing the layouts for the pair loop
+
+| | B: the state's interleaved array | C1: 32-byte records | C2: clusters of W |
+|---|---|---|---|
+| Bytes per atom (x, y, z, charge, LJ type) | 24, + 8 and 4 in other arrays | 32 + 4 in a parallel array | 32 + 4, plus padding atoms in partly filled clusters |
+| Reading one neighbor | 1 or 2 cache lines, unaligned; charge from elsewhere | 1 aligned 32-byte load | no per-neighbor load: W neighbors in 4 vector loads |
+| SIMD in the pair loop | gathers, which are slow | loads plus a 4 × 4 transpose | direct vector loads, no transpose |
+| Neighbor list | atom pairs | atom pairs (CSR rows) | cluster pairs with W × W bit masks |
+| Work wasted | none | none | padding atoms, and atom pairs beyond the cutoff inside a listed cluster pair (computed, then masked) |
+| Exclusions | a per-pair check | a per-pair check | bits in the mask |
+| Order in space | topology order: scattered | sorted | sorted |
+| Code to write and test | the least | a gather, a scatter, the sort | the most: the cluster-pair list builder, masks, padding |
+
+#### How other MD packages do it
+
+- **GROMACS** builds its pair list from spatially defined clusters of
+  particles, mostly 4, and lists pairs of clusters: 4 × 4 in most cases,
+  4 × 8 for its GPU kernels and its AVX-256 single-precision kernels, 4 × 2
+  for its SSE double-precision kernels. The kernels compute many pair
+  interactions at once on SIMD (CPU) or SIMT (GPU) hardware and check the
+  cutoff per pair. All particles are first put on a neighbor-search grid
+  whose cells are at least half the cutoff wide. That is variant C2.
+- **LAMMPS** reorders each process's own atoms in space every so often
+  (`atom_modify sort`, on by default, every 1000 steps), so it sorts its
+  main atom arrays in place instead of keeping a sorted copy. Its neighbor
+  lists hold atom pairs. Its KOKKOS package chooses the memory layout of its
+  arrays at compile time, per device.
+- **The Google AI example** in `docs/examples/` packs 32-byte records and
+  sorts them by cell before each neighbor-list build: variant C1.
+
+The contrast that matters for us: GROMACS and LAMMPS are MM codes first, and
+both organize their main data around the pair loop. GROMACS commits to a
+cluster layout; LAMMPS sorts the arrays everything else reads, which works
+because every part of LAMMPS addresses atoms through its own per-process
+index. Our design keeps the state in topology order for the QM and ML codes,
+files and plugins, and leaves the pair-loop layout to a copy inside the MM
+force provider. Sorting the state itself, as LAMMPS does, is a fourth
+possibility: it saves the copy but puts a sorted order in front of every
+plugin and file writer.
+
+Sources: the GROMACS reference manual, "Molecular dynamics" (pair lists and
+the neighbor-search grid,
+<https://manual.gromacs.org/current/reference-manual/algorithms/molecular-dynamics.html>);
+the LAMMPS documentation of `atom_modify`
+(<https://docs.lammps.org/atom_modify.html>) and of the KOKKOS package
+(<https://docs.lammps.org/Speed_kokkos.html>).
+
+#### What still has to be chosen
+
+- **C1 or C2.** C2 does the least memory work per pair and is the
+  established CPU layout in GROMACS; C1 is simpler, keeps an atom-pair list,
+  and is what the example code does. A benchmark of the first Lennard-Jones
+  plus real-space Coulomb kernel, on the acceptance test's systems, settles
+  it.
+- **What fills the fourth slot** (C1): the charge, with the LJ type in a
+  parallel array (as above), or the LJ type, with the charge in a parallel
+  array. The kernel needs both; the slot should hold the one read in the
+  innermost arithmetic.
+- **The order in space:** plain cell order, or a space-filling curve
+  (Morton or Hilbert order), which keeps more neighbors close in memory.
+- **What else reads the copy:** the bonded terms (option D of section 13
+  runs all of a rank's MM work on it) and PME's charge spreading.
+- **Precision:** doubles, for the reference build. A later mixed-precision
+  build could store coordinates relative to each cell as floats, which
+  halves the record; the layout would change inside the kernels only.
+
 **Benefits**
-- The pair loop loads x, y, z and the type of an atom with one aligned
-  256-bit load, and never touches two cache lines for one atom. With 24-byte
-  interleaved records, one atom in three straddles a cache-line boundary.
+- The pair loop reads each neighbor with aligned loads and from nearby
+  memory: the two things option B's state layout cannot give it.
 - The state keeps option B's layout, so files, plugins and MPI are unchanged.
-- The same idea as a GPU's own buffers: the kernel picks its layout.
+- The same idea as a GPU's own buffers: the kernels pick their layout, and
+  nothing outside the CPU MM force provider sees it.
 
 **Limitations**
-- One copy in and one copy out per step, written once in the kernel.
-- A second layout to test against the reference.
+- A gather and a scatter every step, and a sort at every neighbor-list
+  rebuild, all written once inside the force provider.
+- A second layout to test against the reference: a plain option-B kernel is
+  kept as the reference implementation.
+- Packed slots are a second index space; the lists in packed slots are
+  rebuilt with the order.
 
 **Performance**
-- The copies cost about 2 × 32 bytes per atom per step, small next to a pair
-  loop that visits each atom several hundred times.
-- Coordinates take a third more memory in the packed copy. The copy exists
-  only inside the nonbonded kernel.
-- Whether it pays off on the CPU is a benchmark question: the gain is in
-  cache lines per atom (one instead of 1.33 on average) and in aligned loads.
+- The gather and the scatter cost a few tens of bytes per atom per step,
+  small next to a pair loop that visits each atom several hundred times.
+- C1: one cache line per neighbor instead of 1.33 on average, and aligned
+  loads. C2: no per-neighbor loads at all, at the cost of some wasted pairs.
+- Sorting in space reduces cache misses in both variants; with option B in
+  topology order, a neighbor list jumps across the whole array.
+- Neither variant has been measured on our kernels; the benchmark above is
+  what chooses between them.
 
-### Suggested choice: option B, interleaved
+### Suggested choice: option C: the interleaved state, and a packed, spatially sorted layout in the CPU MM kernels from the start
 
-**Why:** the work that dominates CPU time (pair loops and bonded terms) needs
-all three components of scattered atoms, and option B serves it best. It
-gives up nothing in element-wise loops, and it matches every file and
-external code we exchange coordinates with. The SoA argument comes from GPUs.
-In our design the GPU keeps its own buffers in its own layout, so that
-argument doesn't bind the CPU side. If a benchmark ever shows a hot CPU loop
-that SoA would speed up, kernels that take spans keep the change contained.
-
-Option C is the way to add a packed layout later: inside the nonbonded
-kernel, as derived data, if a benchmark shows a gain. It changes nothing
-outside that kernel.
+**Why:**
+- The state layout is option B: the work outside
+  the MM kernels (files, plugins, MPI, QM and ML codes, the integrator)
+  reads interleaved coordinates in topology order, and option B serves it
+  best. The SoA argument comes from GPUs, and the GPU code keeps its own
+  buffers in its own layout.
+- The CPU MM kernels plan on their own packed, sorted layout from the first
+  version, rather than adding it later: the pair loop is where the CPU time
+  of an MM step goes, and the order in space and an aligned layout are what
+  it needs. Since the copy belongs to the CPU MM force provider, nothing
+  outside it depends on the choice.
+- Which variant, C1 or C2, is decided by the benchmark of the first pair
+  kernel, with a plain option-B kernel kept as the reference.
+- [Section 13](#13-atom-indices-when-the-atoms-are-divided-among-ranks)'s
+  option D builds on this: the working copy covers a region of space per
+  rank.
 
 ## 3. Topology and parameters
 
@@ -669,6 +906,36 @@ double bond_energy(const Topology& top, std::span<const double> xyz) {
   integrator) stay contiguous.
 - A GPU may want bonded terms reordered (by type, by thread block). That is a
   one-time upload step, because the topology does not change.
+
+### How other MD packages do it
+
+- **sander and pmemd** (the prmtop file): each bond is a record of three
+  integers in one flat integer array (`BONDS_INC_HYDROGEN`,
+  `BONDS_WITHOUT_HYDROGEN`): its two atoms, stored as offsets 3·(atom − 1)
+  into the interleaved coordinate array "for runtime speed", and a bond type.
+  The parameters are arrays over the types: `BOND_FORCE_CONSTANT` (k in
+  kcal/mol/Å², E = k (r − r0)²) and `BOND_EQUIL_VALUE` (r0 in Å). Angles are
+  records of four integers, dihedrals of five, and a dihedral's type indexes
+  five parameter arrays; a negative fourth atom marks an improper. This is
+  option A's layout, with a type table between the terms and the parameters.
+- **LAMMPS** stores bonds, angles, dihedrals and impropers "on a per-atom
+  basis", so they travel with their atoms between processors, and the
+  coefficients per type (`bond_coeff`, `angle_coeff`, ...).
+- **GROMACS** topology files list each interaction with its atoms and,
+  optionally, its parameters, B-state parameters included; the manual's
+  tables mark which parameters can be interpolated in free-energy runs.
+
+All three refer to parameters through a type, which keeps the parameter
+tables small. Option C can do the same (a type index in each struct) or keep
+the parameters in the struct; the choice does not change the layout of the
+term lists. LAMMPS's per-atom storage suits domain decomposition, because
+the terms move with the atoms; this page keeps the terms global and derives
+each rank's local terms instead (section 13).
+
+Sources: [Amber file formats](https://ambermd.org/FileFormats.php);
+[LAMMPS atom_style](https://docs.lammps.org/atom_style.html),
+[bond_coeff](https://docs.lammps.org/bond_coeff.html);
+[GROMACS topology file formats](https://manual.gromacs.org/current/reference-manual/topologies/topology-file-formats.html).
 
 ### Suggested choice: option C
 
@@ -812,6 +1079,30 @@ and adds up the nonequilibrium work.
 **Performance**
 - A short vector per state; weights and restraint parameters are evaluated
   once per force provider per step, outside the inner loops.
+
+### How other MD packages do it
+
+- **GROMACS** has a λ vector with separate components, each given in the run
+  parameters as an array over the λ states: `fep-lambdas`, `coul-lambdas`,
+  `vdw-lambdas`, `bonded-lambdas`, `restraint-lambdas`, `mass-lambdas` and
+  `temperature-lambdas`. `init-lambda-state` picks the column, and a
+  component that is not given follows `fep-lambdas`.
+- **LAMMPS** changes parameters during a run with `fix adapt` (pair
+  coefficients, charges, diameters), following equal-style variables;
+  `fix adapt/fep` is its variant for `compute fep` and `compute ti`.
+- **sander and pmemd** use one λ (option A, above).
+
+GROMACS's fixed set of named components is halfway between options A and B:
+several controls, but the names are built into the program. Option B lets
+the Hamiltonian declare the controls it needs, for example one per edge of an
+alchemical graph (section 7), which a fixed list cannot express. LAMMPS's
+variables are general, but they are attached to parameters in the input
+script, not declared by an energy model.
+
+Sources: [GROMACS mdp options, free energy](https://manual.gromacs.org/current/user-guide/mdp-options.html);
+[LAMMPS fix adapt](https://docs.lammps.org/fix_adapt.html),
+[fix adapt/fep](https://docs.lammps.org/fix_adapt_fep.html),
+[compute fep](https://docs.lammps.org/compute_fep.html).
 
 ### Suggested choice: option B
 
@@ -1392,6 +1683,24 @@ struct AlchemicalParameterBuilder : ParameterBuilder {   // one per Hamiltonian
   terms.
 - The region blocks are compiled once (section 6), not tested per term.
 
+### How other MD packages do it
+
+- **GROMACS** describes both end states in one topology: an atom can have a
+  B-state type, charge and mass, and most potential forms take a B-state
+  parameter set. An end state can also be defined in the run parameters
+  alone, without changing the topology (decoupling a molecule type). That is
+  two end states per topology, option A's scope.
+- **LAMMPS** has no end-state description; `fix adapt/fep` scales the pair
+  coefficients and charges of chosen atom types during the run.
+
+Neither describes more than two end states. Option B's graph of end states
+in one topology goes beyond both; it is what the alchemical-network use case
+of page 1 asks for.
+
+Sources: [GROMACS topology file formats](https://manual.gromacs.org/current/reference-manual/topologies/topology-file-formats.html),
+[free-energy implementation](https://manual.gromacs.org/current/reference-manual/special/free-energy-implementation.html);
+[LAMMPS fix adapt/fep](https://docs.lammps.org/fix_adapt_fep.html).
+
 ### Suggested choice: option B, with option A as its one-edge case
 
 **Why:** the data structures have to carry λ-weighted regions from the first
@@ -1491,6 +1800,25 @@ perturbed atoms).
   charge array costs n doubles. Recomputed only when λ changes.
 - The kernels are unchanged: the view is a few spans.
 
+### How other MD packages do it
+
+- **GROMACS** interpolates the parameters, not the energies, of bonded
+  terms: "All bonded interactions are interpolated by linear interpolation of
+  the interaction parameters" (for a harmonic bond, both k and r0).
+  Nonbonded interactions are interpolated linearly or through soft-core
+  potentials (`sc-alpha` > 0).
+- **LAMMPS** `fix adapt` sets parameters from a variable at each step: a
+  parameter path written in the input script.
+
+GROMACS already computes the parameters from λ at each step, as option B
+does. Option B makes the same idea general: the path is part of the
+Hamiltonian, and the parameters it gives at the current λ are the state's
+parameter view.
+
+Sources: [GROMACS free-energy interactions](https://manual.gromacs.org/current/reference-manual/functions/free-energy-interactions.html),
+[mdp options, free energy](https://manual.gromacs.org/current/user-guide/mdp-options.html);
+[LAMMPS fix adapt](https://docs.lammps.org/fix_adapt.html).
+
 ### Suggested choice: option B
 
 **Why:** it adds PITI without touching the regular kernels. The topology and
@@ -1534,7 +1862,7 @@ step. Keeping M in one shared topology avoids both.
 
 **Link atoms** are the mirror image of virtual sites: particles the QM
 force provider needs that are not in the topology. The engine places them
-(decided), so they belong to the Hamiltonian's QM/MM coupling and exist only
+(a [starting assumption](#starting-assumptions-for-discussion)), so they belong to the Hamiltonian's QM/MM coupling and exist only
 for the QM force provider.
 
 **Constraints.** A rigid TIP4P water (SETTLE) that becomes QM usually should
@@ -1547,6 +1875,26 @@ differs between end states is a known difficulty, to be discussed there.
 Hamiltonian.** With this split, every QM/MM case above is expressed without a
 second topology: an MM → QM/MM change, the MM terms the QM region replaces, a
 QM water with an M site, link atoms, and different constraints.
+
+### How other MD packages do it
+
+- **GROMACS** couples to CP2K for QM/MM, in "a variant of the 'electrostatic
+  embedding' scheme". Bonds cut by the QM/MM boundary are capped "within
+  CP2K by adding a hydrogen atom": the QM program places the link atoms, not
+  GROMACS.
+- **LAMMPS** runs QM/MM through `fix mdi/qmmm`, which sends commands to an
+  external QM code through the MolSSI Driver Interface (MDI); `fix qmmm` and
+  `fix qmmm/xtb` are other routes.
+- **sander** turns on QM/MM by editing the topology in memory (section 5).
+
+Here the engine places the link atoms (a
+[starting assumption](#starting-assumptions-for-discussion)), so they are
+particles of the engine's own data; in GROMACS they exist only inside CP2K.
+That costs this design the link-atom rules, and gains the same link atoms for
+every QM plugin.
+
+Sources: [GROMACS QM/MM](https://manual.gromacs.org/current/reference-manual/special/qmmm.html);
+[LAMMPS fix mdi/qmmm](https://docs.lammps.org/fix_mdi_qmmm.html).
 
 ## 10. Several systems per rank, and replicas
 
@@ -1599,6 +1947,28 @@ for (auto& sys : g.systems) step(sys);  // stepped in turn, or batched on a GPU
 - One topology and one set of MM Hamiltonian parameters in memory and in
   cache for all systems that share them.
 
+### How other MD packages do it
+
+- **GROMACS**: `mdrun -multidir` runs a set of simulations in one
+  invocation, each in its own directory with its own `.tpr`; `-replex` adds
+  replica exchange.
+- **LAMMPS**: `-partition` splits the MPI processes into partitions, and
+  "each partition runs its own simulation"; all partitions execute the same
+  input script. `temper`, `neb`, `prd` and other commands use them.
+- **sander and pmemd**: a groupfile and `-ng` run several groups of ranks in
+  one job, each line with its own input, output and restart files; the
+  tutorials' examples share one prmtop.
+
+All three are option A: one simulation per set of ranks. None runs several
+systems on one rank or shares data between them. Option B's sharing is what
+this design adds, for runs with many λ windows of one system.
+
+Sources: [GROMACS mdrun features](https://manual.gromacs.org/current/user-guide/mdrun-features.html);
+[LAMMPS command-line options](https://docs.lammps.org/Run_options.html),
+[multi-replica simulations](https://docs.lammps.org/Howto_replica.html);
+Amber tutorials [21](https://ambermd.org/tutorials/basic/tutorial21/index.php)
+and [42](https://ambermd.org/tutorials/advanced/tutorial42/index.php).
+
 ### Suggested choice: option B
 
 **Why:** it removes the one-system-per-process limit, the main reason
@@ -1641,7 +2011,7 @@ The methods of page 1 need more than a total energy and forces:
 ```cpp
 struct Evaluation {
     double energy = 0.0;
-    std::vector<double> force;               // 3 per local atom (section 13)
+    std::vector<double> force;               // 3 per held atom (section 13)
     std::vector<double> force_provider_energy; // one per ForceProviderUse, unweighted, for FEP/MBAR
     std::vector<double> dU_dc;               // one per control variable: ∂U/∂c, for TI (section 4)
     std::optional<Virial> virial;            // only when requested
@@ -1970,7 +2340,7 @@ can replace the packer behind the same member lists.
 **The decision:** when the atoms of one system are divided among the ranks of
 its group, which indices do the shared data and the kernels use?
 
-Under domain decomposition (the scale target, decided) each rank owns the
+Under domain decomposition (the scale target, a [starting assumption](#starting-assumptions-for-discussion)) each rank owns the
 atoms in its region of space, plus **ghost** copies of the atoms near its
 boundary that its neighbors own. Atoms move between ranks as they diffuse. A
 rank also re-sorts its own atoms in space whenever it rebuilds its neighbor
@@ -1982,6 +2352,15 @@ wrong atoms. **Anything indexed by local position must be rebuilt together
 with the local order.** The topology's term lists name atoms, so they are
 affected.
 
+**What a rank holds.** The structure that holds a system's atoms on a rank,
+`AtomArrays`, holds either **every atom** of the system or only **the atoms
+this rank owns plus ghost copies** of its neighbors' atoms. Which one depends
+on whether the run divides its atoms in space; the name deliberately says
+neither. Every atom: replicated data (options A and D, and option B's
+identity mapping). Owned atoms plus ghosts: domain decomposition (option B in
+full, and option C). A "local index" below is a position in `AtomArrays`;
+when the arrays hold every atom it equals the global id.
+
 ```mermaid
 flowchart LR
     subgraph SH["shared, read-only (global atom ids)"]
@@ -1989,7 +2368,7 @@ flowchart LR
         M["MM Hamiltonian parameters<br/>term blocks: bond (i, j) as global ids"]
     end
     subgraph R["one rank's part of a system (derived)"]
-        L["local atoms:<br/>owned [0, n_owned), then ghosts<br/>global_id[local]"]
+        L["atom arrays: owned [0, n_owned), then ghosts<br/>(every atom owned under replicated data)<br/>global_id[local]"]
         G["global → local map"]
         LT["local term lists:<br/>bond (li, lj) as local indices"]
     end
@@ -1997,6 +2376,36 @@ flowchart LR
     L --> G --> LT
     LT --> K["kernels see local indices only"]
 ```
+
+### Two kinds of work: MM on the GPU, QM/MM and ML on the CPU
+
+Whether dividing the atoms in space pays off depends on where a run spends
+its time, and the two main kinds of run differ:
+
+- **Large MM runs** (plain MM, alchemical MM, long sampling runs) spend their
+  time in the pair loop and PME over many atoms with a cheap potential. They
+  will mostly run on the GPU MM kernels. A GPU code keeps a whole system on
+  its device and arranges the atoms itself: it sorts them into cells and
+  chooses its own layout ([section 2](#2-coordinates-velocities-and-forces),
+  option C). The spatial division happens inside the GPU code, on the
+  device; the host's `AtomArrays` are read and written only at upload and
+  download, on output steps.
+- **QM/MM and ML/MM runs on the CPU** spend most of each step in the QM or
+  ML force provider. A semiempirical step on a hundred-atom region costs as
+  much as many MM steps, and an ab initio step far more. The MM part is a
+  small fraction of the step, so making it scale across nodes saves little
+  wall time. What matters more is that the QM or ML code gets its region's
+  coordinates, and the MM embedding potential, cheaply on the ranks that run
+  it. When every rank holds every atom, that needs no communication at all,
+  also when the MM and QM tasks share the same ranks
+  ([page 3, section 3](03-parallelization.md#3-tasks-that-share-ranks)).
+
+So a choice that pays off for one kind of run can complicate the other for
+little gain. Domain decomposition in the CPU path would bring migration,
+ghosts, an ownership rule for every term and a gather of the QM region, to
+speed up the part of the step that costs least. Making the GPU code follow
+the CPU's per-rank arrays would add copies to the runs where the MM speed
+matters most. The options below are judged with this split in mind.
 
 ### Option A: replicated data: every rank holds every atom, in topology order
 
@@ -2027,17 +2436,17 @@ The local lists are rebuilt at every migration and every re-sort, as one
 step, so they always agree with the local order.
 
 ```cpp
-struct LocalAtoms {                          // one rank's part of one system
-    std::vector<int>    global_id;           // owned first, then ghosts
-    std::size_t         n_owned = 0;
-    std::vector<double> xyz, vel;            // 3 per local atom, interleaved (vel: owned only)
+struct AtomArrays {                          // the atoms of one system this rank holds:
+    std::vector<int>    global_id;           // every atom, or owned first, then ghosts
+    std::size_t         n_owned = 0;         // == global_id.size() when every atom is held
+    std::vector<double> xyz, vel;            // 3 per held atom, interleaved (vel: owned only)
 };
 
 struct LocalTerms {                          // derived; rebuilt with the local order
     std::vector<TermLists> blocks;           // one per MmParameters block, atoms as local slots
 };
 
-void rebuild_local_terms(const MmParameters& mm, const LocalAtoms& atoms,
+void rebuild_local_terms(const MmParameters& mm, const AtomArrays& atoms,
                          const GlobalToLocal& map, LocalTerms& out);
 ```
 
@@ -2083,15 +2492,142 @@ is) in the migration messages, so no rank holds the global term lists.
 **Performance**
 - The best memory scaling; more data in each migration.
 
-### Suggested choice: option B, with the identity mapping first
+### Option D: every rank holds every atom; the MM kernels work on a sorted copy of the rank's region
 
-**Why:** it keeps the shared, read-only topology and Hamiltonian parameters
-of sections 1 and 5, and it confines domain decomposition to derived per-rank
-data. The kernels take local indices and local arrays from the first phase, so
-when domain decomposition arrives, only the mapping and the communication are
-new. The memory cost of holding the global data on every rank matters only
-far beyond the systems Amber users run today; option C remains possible later
-for the shared data alone.
+A hybrid of options A and B. As in option A, every rank holds every atom in
+topology order, and that is what the rest of the code sees. In addition, the
+CPU MM force provider gives each rank a region of space and keeps a packed
+copy of the atoms in it, plus the atoms within the cutoff of it, sorted so
+that atoms close in space are close in memory. The MM kernels (pairs and
+bonded terms) run on that copy, and the forces are added back into the
+full-size array, then summed over the ranks as in option A. The copy is the
+packed, spatially sorted working copy of
+[section 2, option C](#2-coordinates-velocities-and-forces) (records or
+clusters), restricted to this rank's region and the atoms around it.
+
+```cpp
+class MmWorkspace {                      // inside the CPU MM force provider; derived, never sent
+public:
+    void rebuild(const AtomArrays& atoms, const Box& box, const Communicator& task);
+        // with the neighbor list: choose this rank's region, sort its atoms and
+        // the atoms around it (sort_by_cell, section 2), rebuild the pair and
+        // term lists in packed slots
+    void gather(std::span<const double> xyz);               // every step: full array -> packed
+    void scatter_forces(std::span<double> force) const;     // every step: packed -> full array (+=)
+private:
+    SortedOrder   order_;                // section 2: slot <-> global id; the region's atoms first
+    std::size_t   n_region_ = 0;         // slots [0, n_region_) are this rank's region
+    PackedAtoms   packed_;               // section 2, variant C1 (or Clusters, variant C2)
+    NeighborCsr   pairs_;                // pairs with at least one atom in the region, packed slots
+    LocalTerms    terms_;                // bonded terms of the region, packed slots
+};
+
+// each step, on every rank of the MM task:
+ws.gather(state.atoms.xyz);
+mm_kernels(ws);                          // the pairs and terms of this rank's region
+ws.scatter_forces(eval.force);
+sum_over_ranks(eval.force, task);        // as in option A: every rank has every force
+```
+
+**Benefits**
+- Everything outside the MM kernels sees one array in topology order on
+  every rank: the QM and ML force providers, the integrator, constraints,
+  output and plugins need no gather.
+- The MM kernels get what domain decomposition would give them: atoms that
+  are near each other in memory (fewer cache misses in the pair loop) and an
+  aligned layout that vectorizes well.
+- The work is divided in space, so each rank's pairs are compact and the
+  pair count follows the region's density, which a slice of a list does not.
+- No migration and no ghost exchange: every atom near a region is already on
+  the rank, so moving or resizing a region is only a re-sort.
+- If domain decomposition is ever added, the workspace stays: it then fills
+  from the owned atoms and ghosts instead of from every atom.
+
+**Limitations**
+- The forces are still summed over all ranks every step: option A's limit.
+- Two index spaces again: packed slots and global ids. The rule above
+  applies: the pair lists and term lists in packed slots are rebuilt
+  together with the order.
+- The sort must be deterministic (ties broken by global id), so that two
+  runs on the same ranks add the forces in the same order and give the
+  bit-identical trajectories of
+  [page 1's acceptance test](01-scope-and-roadmap.md#2-the-first-milestones-acceptance-test),
+  item 3. Different rank counts give different regions and summation
+  orders, which that item allows within a tolerance.
+- One more layout to test against the reference.
+
+**Performance**
+- The gather reads the region's atoms, scattered in memory, and writes them
+  contiguously; with the force scatter that is a few tens of bytes per held
+  atom per step, small next to a pair loop that visits each atom several
+  hundred times.
+- The gain is cache locality and aligned loads. Neither has been measured
+  against option A's plain slices; it is a benchmark question.
+- Communication is option A's: cheap on one node, and small next to a QM or
+  ML step; it limits pure MM across many nodes.
+
+### When dividing the atoms in space would still pay off
+
+The split between GPU and CPU work above can change in a few cases, which is
+why the design keeps domain decomposition possible (`n_owned`,
+`rebuild_local_terms`) rather than ruling it out:
+- pure MM on CPU-only clusters at large scale, which some users run today;
+- CPU QM/MM with multiple time steps, where several MM steps run between QM
+  evaluations, so the MM part's share of the time grows;
+- ML potentials cheap enough to cost about as much as the MM part;
+- systems large enough that every rank holding every atom runs out of
+  memory, which is far beyond today's systems (see option B).
+
+### How other MD packages do it
+
+- **GROMACS** divides the short-range nonbonded work into spatial domains,
+  one per MPI rank, each handling the particle-particle interactions of its
+  members (option B in full). It can give PME a subset of ranks of its own
+  (by default about a quarter, once a run has at least 12 threads), which
+  resembles a task on [page 3](03-parallelization.md#2-dividing-a-groups-ranks-among-tasks).
+  It can also run the short-range nonbonded forces on a GPU while the CPU
+  computes bonded forces and PME at the same time.
+- **LAMMPS** partitions the box into non-overlapping subdomains, a regular
+  grid of bricks by default or a tiled partition, and each process owns the
+  atoms in its subdomain and keeps ghost copies of the atoms within the
+  communication cutoff (option B in full).
+- **sander** is commonly described as using replicated data: every rank
+  holds every atom and the forces are summed over the ranks (option A). This
+  could not yet be checked against the Amber reference manual (its PDF was
+  too large to read here); check it before relying on it.
+
+The contrast: GROMACS and LAMMPS divide the atoms because their runs are MM
+runs, scaled across many nodes, where the pair loop is the step. Our CPU path
+is aimed at QM/MM and ML runs, where the QM or ML step dominates; that is
+closer to sander's situation, and it is why the suggestion below keeps every
+atom on every rank and borrows the spatial ordering (option D) for the MM
+kernels only.
+
+Sources: the GROMACS user guide, "Getting good performance from mdrun"
+(<https://manual.gromacs.org/current/user-guide/mdrun-performance.html>);
+the LAMMPS developer guide, "Partitioning"
+(<https://docs.lammps.org/Developer_par_part.html>).
+
+### Suggested choice: option B's data model, with every atom held, and option D for the CPU MM kernels
+
+**Why:**
+- Option B keeps the shared, read-only topology and Hamiltonian parameters
+  of sections 1 and 5 in global ids, and gives the kernels per-rank arrays
+  and term lists from the first phase.
+- `AtomArrays` holds every atom of the system (`n_owned` equals its size):
+  in phase 1, and as the default for the CPU path, whose QM/MM and ML runs
+  gain little from dividing the atoms and much from having all of them.
+- The CPU MM kernels work on option D's workspace from the first version:
+  section 2's packed, sorted layout, one region of space per rank. It is
+  internal to the CPU MM force provider, so nothing outside the MM kernels
+  depends on it; a plain kernel on `AtomArrays` stays as the reference. The
+  benchmark of section 2 chooses its variant (records or clusters), not
+  whether to have it.
+- The GPU MM kernels keep the whole system on the device in their own
+  layout and their own spatial order.
+- Owned atoms plus ghosts remain possible through `n_owned` and
+  `rebuild_local_terms`, for the cases in the previous subsection. Option C
+  remains possible later for the shared data alone.
 
 ## 14. Private members and accessors, or public data?
 
@@ -2172,6 +2708,21 @@ private:
   spans or raw views of contiguous data, never call a function per element
   through an object.
 
+### How other MD packages do it
+
+- **LAMMPS**'s developer guide says "all storage is supposed to be
+  encapsulated (there are a few exceptions)". Its classes derive from
+  `Pointers`, which gives each one direct access to the top-level objects
+  (`atom`, `force`, `domain`, ...), and its code reads the per-atom arrays
+  directly (`atom->nlocal`, the `Atom::x` array).
+
+In practice that is close to option B: classes where there is something to
+protect, direct access to the large arrays the kernels loop over. GROMACS
+and sander were not compared here.
+
+Sources: [LAMMPS code organization](https://docs.lammps.org/Developer_org.html),
+[atom data](https://docs.lammps.org/Developer_atom.html).
+
 ### Suggested choice: option B
 
 **Why:** most of our data (topology, state, parameters, settings) is passive,
@@ -2180,9 +2731,57 @@ features the other sections rely on. The types that do have rules (neighbor
 lists, cell grids, PME grids, a QM region's derived data) get private members
 and functions that keep the rule, so "private" is informative again.
 
+## Starting assumptions (for discussion)
+
+The suggestions above rest on these assumptions. They were set at the start
+of the project, and they are as open to discussion as the options: changing
+one changes the suggestions that depend on it.
+
+- **A CPU implementation first**, in double precision, with several GPUs and
+  nodes added later; multi-node domain decomposition is the scale target
+  (operator, 2026-11-30). Sections 2 and 13 depend on it: they keep room for
+  divided atoms and a GPU layout from the start.
+- **Parallelism starts with MPI**, across nodes, later with domain
+  decomposition. Section 13 keeps room for it; the parallelization page
+  ([page 3](03-parallelization.md)) decides how the ranks communicate.
+- **GPU builds keep the work on the GPU.** Whatever can run on the GPU runs
+  there. The state stays on the device between steps, and the host copy is
+  refreshed only when needed: for output, for a CPU-only force provider, or
+  for a checkpoint.
+- **The topology is read once and QM and ML regions are fixed at setup.**
+  Rank 0 reads the input and sends it to the other ranks; nothing in it
+  changes during the run. Section 5 builds the MM Hamiltonian parameters once
+  because of it, and the objects of section 12 are broadcast once, at setup.
+- **The engine places link atoms** (section 9), so they are particles of the
+  engine's data, the same for every QM plugin.
+
 ## Tentative design
 
-The suggested choices of sections 1–14, added up. This is the design the later
+The suggested choices of sections 1–14, added up. The design is this
+combination of options; a different option in any row changes the parts of
+the listing that cite its section.
+
+| Section | Question | Suggested option |
+|---|---|---|
+| [1](#1-what-a-system-is) | What a system is | C: topology, Hamiltonian and state |
+| [2](#2-coordinates-velocities-and-forces) | Coordinates, velocities and forces in memory | C: interleaved in the state, plus a packed, spatially sorted copy in the CPU MM kernels (variant C1 or C2 by benchmark) |
+| [3](#3-topology-and-parameters) | How the topology is organized | C: one vector per term, each entry a small struct |
+| [4](#4-control-variables-what-λ-is) | What λ is | B: named control variables, declared by the Hamiltonian, valued in the state |
+| [5](#5-where-the-parameters-actually-used-live) | Where the parameters actually used live | C: parameter builders write the MM Hamiltonian parameters, stored in the Hamiltonian |
+| [6](#6-how-parameter-builders-work-together) | How parameter builders work together | A: parameter builders annotate; one compile step writes the parameters |
+| [7](#7-end-states-that-differ-in-atoms) | End states that differ in atoms | B: every end state of the graph in one topology (A as its one-edge case) |
+| [8](#8-parameter-interpolated-end-states-piti) | PITI | B: a parameter path in the Hamiltonian, a parameter view in the state |
+| [9](#9-particles-that-qmmm-adds-or-treats-differently) | Particles QM/MM adds or treats differently | a checklist, no options |
+| [10](#10-several-systems-per-rank-and-replicas) | Several systems per rank, and replicas | B: a group holds a list of systems, which share what they can |
+| [11](#11-what-an-evaluation-produces-and-two-evaluation-slots) | What an evaluation produces | B: two slots per state, the committed one and a trial |
+| [12](#12-broadcasting-with-mpi) | Broadcasting objects with MPI | B: list the members once; generic code packs, sends and unpacks (with the section's pointer rules) |
+| [13](#13-atom-indices-when-the-atoms-are-divided-among-ranks) | Atom indices when the atoms are divided | B's data model with every atom held, and D for the CPU MM kernels |
+| [14](#14-private-members-and-accessors-or-public-data) | Private members or public data | B: public data for passive structs, private members only where there is an invariant |
+
+For example, option A in section 2 removes the CPU MM kernels' working copy
+below, and option A in section 10 leaves one system per group.
+
+This is the design the later
 pages adopt; when one of them needs a change here, it changes this section
 too. It is proposed code: members, types and ownership are meant; function
 bodies are left out except where they state a rule. Types used but not
@@ -2200,7 +2799,7 @@ flowchart TB
     H2[("Hamiltonian B")]
     SA & SB -.->|"shared, read-only"| T & H1
     SC -.-> T & H2
-    SA --> STA["State: local atoms, box, T, control values,<br/>2 evaluation slots;<br/>derived: local terms, parameter view,<br/>neighbor list"]
+    SA --> STA["State: atom arrays, box, T, control values,<br/>2 evaluation slots;<br/>derived: local terms, parameter view,<br/>neighbor list"]
 ```
 
 ### Small types
@@ -2344,7 +2943,7 @@ struct ForceProviderUse {
 
 struct QmMmCoupling {                                   // link atoms and embedding: the QM regions page
     std::size_t qm_force_provider;                      // index into force_providers
-    LinkAtomRule links;                                 // the engine places link atoms (decided)
+    LinkAtomRule links;                                 // the engine places link atoms (starting assumption)
     EmbeddingRule embedding;                            // which charges, which long-range route
 };
 
@@ -2364,19 +2963,19 @@ void evaluate(const Hamiltonian&, const State&, Request, Evaluation&);
     // the engine's evaluation loop: weights, forces, the chain rule into dU_dc (section 4)
 ```
 
-### The state, its local atoms and its evaluations (sections 2, 4, 8, 11, 13)
+### The state, its atom arrays and its evaluations (sections 2, 4, 8, 11, 13)
 
 ```cpp
-struct LocalAtoms {                                     // this rank's part of one system
-    std::vector<AtomId> global_id;                      // owned first, then ghosts
-    std::size_t         n_owned = 0;                    // phase 1: every atom owned, global_id[i] == i
-    std::vector<double> xyz;                            // 3 per local atom: x0 y0 z0 x1 ... (section 2)
+struct AtomArrays {                                     // the atoms of one system this rank holds (section 13)
+    std::vector<AtomId> global_id;                      // every atom, or owned first, then ghosts
+    std::size_t         n_owned = 0;                    // every atom held and owned: global_id[i] == i
+    std::vector<double> xyz;                            // 3 per held atom: x0 y0 z0 x1 ... (section 2)
     std::vector<double> vel;                            // 3 per owned atom
 };
 
 struct Evaluation {
     double energy = 0.0;
-    std::vector<double> force;                          // 3 per local atom; ghost forces sent back to owners
+    std::vector<double> force;                          // 3 per held atom; ghost forces sent back to owners
     std::vector<double> force_provider_energy;          // one per ForceProviderUse, unweighted (FEP, MBAR)
     std::vector<double> dU_dc;                          // one per control variable: ∂U/∂c (TI)
     std::optional<std::array<double, 6>> virial;        // only when requested
@@ -2385,7 +2984,7 @@ struct Evaluation {
 };
 
 struct State {
-    LocalAtoms atoms;
+    AtomArrays atoms;
     Box        box;
     double     temperature = 300.0, time = 0.0;         // target temperature (K), time (ps)
     std::vector<double> control;                        // one value per Hamiltonian::controls
@@ -2396,6 +2995,55 @@ struct State {
     LocalTerms    terms;                                // local copies of the term blocks (section 13)
     ParameterView params;                               // PITI (section 8); else the Hamiltonian's tables
     NeighborList  nlist;                                // the neighbor-list page
+};
+```
+
+### The CPU MM kernels' working copy (sections 2, 13)
+
+Private to the CPU MM force provider: derived from the state, never sent,
+never seen outside the MM kernels. Both variants are listed because the
+benchmark of section 2 chooses between them.
+
+```cpp
+using Slot = std::uint32_t;                             // a position in the working copy
+
+struct SortedOrder {                                    // rebuilt with the neighbor list
+    std::vector<AtomId> global_id;                      // slot -> global id (sorted by cell; ties by id)
+    std::vector<Slot>   slot_of;                        // global id -> slot
+};
+
+// Variant C1: 32-byte records per atom (the Google AI example)
+struct alignas(32) PackedAtom  { double x, y, z, q; };              // or x, y, z + LJ type (section 2)
+struct alignas(32) PackedForce { double fx, fy, fz, pad; };
+struct PackedAtoms {
+    std::vector<PackedAtom>   atom;
+    std::vector<std::int32_t> lj_type;
+    std::vector<PackedForce>  force;
+};
+
+// Variant C2: GROMACS-style clusters of W atoms, SoA inside each cluster
+constexpr int W = 4;                                    // the SIMD width in doubles
+struct alignas(64) Cluster      { std::array<double, W> x, y, z, q; };   // 128 bytes
+struct alignas(64) ClusterForce { std::array<double, W> fx, fy, fz; };
+struct ClusterPair              { std::uint32_t i, j, mask; };       // mask: W*W atom pairs that count
+struct Clusters {
+    std::vector<Cluster>                     cluster;
+    std::vector<std::array<std::int32_t, W>> lj_type;
+    std::vector<ClusterForce>                force;
+    std::vector<ClusterPair>                 pairs;
+};
+
+class MmWorkspace {                                     // one per system on this rank (section 13, option D)
+public:
+    void rebuild(const AtomArrays& atoms, const Box& box, const Communicator& task);
+    void gather(std::span<const double> xyz);           // every step: state -> working copy
+    void scatter_forces(std::span<double> force) const; // every step: working copy -> state (+=)
+private:
+    SortedOrder order_;
+    std::size_t n_region_ = 0;                          // slots [0, n_region_): this rank's region
+    PackedAtoms packed_;                                // variant C1, or Clusters for variant C2
+    NeighborCsr pairs_;                                 // C1's atom-pair list in slots (C2: Clusters::pairs)
+    LocalTerms  terms_;                                 // the region's bonded terms in slots
 };
 ```
 

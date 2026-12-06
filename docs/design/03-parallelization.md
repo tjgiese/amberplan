@@ -616,9 +616,14 @@ sum_over_ranks(std::span(eval.force), task);            // section 10: the same 
 **Why:** it meets the acceptance test with the least new code, and it keeps
 page 2's interface: the kernels see local term lists from the first day.
 Domain decomposition later changes what `rebuild_local_terms` selects, what
-the local atoms are (owned atoms plus ghosts), and the communication (ghost
+what the atom arrays hold (owned atoms plus ghosts), and the communication (ghost
 coordinates and forces instead of a sum), not the kernels. Section 6 lists
 what that later step must decide.
+[Page 2, section 13](02-data-structures.md#13-atom-indices-when-the-atoms-are-divided-among-ranks)
+explains why the CPU path, whose QM/MM and ML runs are dominated by the QM or
+ML step, keeps every atom on every rank by default, and its option D lets the
+MM kernels work on a sorted copy of a region of space without dividing the
+atoms.
 
 ## 6. Domain decomposition, in outline
 
@@ -671,9 +676,9 @@ double halo_fraction_a(const Box& box, double cutoff_plus_skin) {
 **What phase 1 already does so that none of this changes a kernel:**
 - the shared data uses global atom ids (page 2, section 13);
 - the kernels take local term lists and local arrays (section 5);
-- the local atoms are stored owned first, then ghosts, with a count of the
+- the atom arrays store the owned atoms first, then ghosts, with a count of the
   owned ones; in phase 1 the ghost part is empty;
-- the force array covers every local atom, ghosts included;
+- the force array covers every held atom, ghosts included;
 - `rebuild_local_terms` is the one place that selects the terms a rank
   computes.
 
@@ -1166,7 +1171,7 @@ Run setup(const Communicator& world, const std::string& input) {
     receive_group_objects(run, world);       // section 4: rank 0 → leaders → group; shared objects once
     create_force_providers(run);             // only on each force provider's task; checked collectively (section 4)
     for (System& s : run.group.systems)
-        rebuild_local(s, run);               // local atoms (identity mapping), local terms (section 5)
+        rebuild_local(s, run);               // atom arrays (every atom held), local terms (section 5)
     return run;
 }
 
@@ -1183,7 +1188,7 @@ int main(int argc, char** argv) {
 ### Dividing the MM work and summing over ranks (sections 5, 6, 10)
 
 ```cpp
-void rebuild_local_terms(const MmParameters& mm, const LocalAtoms& atoms, const GlobalToLocal& map,
+void rebuild_local_terms(const MmParameters& mm, const AtomArrays& atoms, const GlobalToLocal& map,
                          const Communicator& task, LocalTerms& out);
     // page 2, section 13, given this rank's place in the task.
     // Phase 1 (identity mapping): an even slice of each term block (section 5).

@@ -11,7 +11,7 @@ people. Every page follows the same pattern:
 - **a suggested choice** after each decision, with the reasons, for the committee
   to discuss.
 
-Decided points are stated at the top of their page. The code samples are
+Nothing on the pages is decided. Each rewritten page lists its starting assumptions (for discussion) after its options, and its tentative design names the option suggested for each question (page 2 has this form; the other pages get it when they are rewritten). The code samples are
 illustrations, simplified to show one idea, not proposed code, except each
 page's tentative design at the bottom.
 
@@ -49,7 +49,7 @@ flowchart LR
 | # | Issue | Status |
 |---|-------|--------|
 | 1 | [Scope, scale and the roadmap](01-scope-and-roadmap.md) | rewritten (new format); development order added, 2026-12-02; map of the pages and use cases added, 2026-12-05 |
-| 2 | [Data structures: topology, Hamiltonian and state](02-data-structures.md) | approved 2026-12-02; reorganized for development step 1 with old page 4's data parts, parameter builders and annotations, and a tentative design, 2026-12-05 (draft) |
+| 2 | [Data structures: topology, Hamiltonian and state](02-data-structures.md) | first version 2026-12-02; reorganized for development step 1 with old page 4's data parts, parameter builders and annotations, and a tentative design, 2026-12-05 (draft) |
 | 3 | [Parallelization: groups, tasks and the division of work](03-parallelization.md) | draft, 2026-12-05, written for development step 1 from the [outline](drafts/03-parallelization-outline.md) |
 | 4 | [Files, the existing tools, and Python](04-files-input-python.md) | rewritten (new format), 2026-12-02, as page 3; moved here 2026-12-05, to become "Reading the inputs" |
 | 5 | [Plugins: the interface, MPI, and library versions](05-plugins-mpi-and-library-versions.md) | merged from pages 2, 5 and 6, 2026-12-02; its MPI sections (3, 7, 8) are now on page 3 |
