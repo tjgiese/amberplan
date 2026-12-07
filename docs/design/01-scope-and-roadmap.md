@@ -145,7 +145,7 @@ options yet.
 - **Item 3** checks the reproducibility of the
   [starting assumptions](#starting-assumptions-for-discussion): bit-identical
   results for a reference build only (see also
-  [page 3, sums over ranks](03-parallelization.md#d310-sums-over-ranks-and-reproducibility)).
+  [page 3, sums over ranks](03-parallelization.md#d311-sums-over-ranks-and-reproducibility)).
 - **Item 4** proves the main structural change from sander and pmemd: no more
   one system per process.
 
@@ -326,7 +326,7 @@ has no code listing; the code is in the tentative designs of the later
 pages. What the later pages fill in: each page's own tentative design, in
 the order of D1.3's map, and the stated tolerances of D1.2 (per term on
 [page 7](07-pme-long-range.md) for PME, and for sums over ranks on
-[page 3](03-parallelization.md#d310-sums-over-ranks-and-reproducibility)).
+[page 3](03-parallelization.md#d311-sums-over-ranks-and-reproducibility)).
 
 ## What else it affects
 

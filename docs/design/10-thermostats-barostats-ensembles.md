@@ -25,7 +25,7 @@ values (λ) of a state over time.
   require (section 4).
 - [D2.4](02-data-structures.md#d24-control-variables-what-λ-is):
   control variables; a protocol sets the state's control values.
-- [Page 3, section 9](03-parallelization.md#d39-exchanges-between-groups): what
+- [D3.10](03-parallelization.md#d310-exchanges-between-groups): what
   travels in an exchange between groups (the labels), and the leaders'
   communicator.
 

@@ -13,7 +13,7 @@
 > [page 9](09-qm-ml-regions.md). The links point to the right files.
 >
 > Sections 3, 7 and 8 are now on [page 3](03-parallelization.md) ([D3.4](03-parallelization.md#d34-what-each-rank-receives),
-> [D3.3](03-parallelization.md#d33-tasks-that-share-ranks) and [D3.8](03-parallelization.md#d38-handing-a-tasks-communicator-to-a-force-provider) there) and will be removed from this page when it is rewritten.
+> [D3.3](03-parallelization.md#d33-tasks-that-share-ranks) and [D3.9](03-parallelization.md#d39-handing-a-tasks-communicator-to-a-force-provider) there) and will be removed from this page when it is rewritten.
 
 > **Draft (2026-12-02), new page format.** Merged on 2026-12-02 from three
 > earlier pages: the plugin interface, MPI rank groups, and ML library

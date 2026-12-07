@@ -1538,10 +1538,19 @@ h.force_providers.push_back({qm_plugin("dftb"), L,   Weight::constant(+1)});
 ```
 
 This is the subtractive (ONIOM) composition of the QM and ML regions page.
+For an MM → QM/MM change the operator proposed exactly this (2026-12-07):
+the MM communicator computes U₀ as plain MM, the replaced terms are
+subtracted, and the QM calculation adds the QM self-energy and its
+interaction with the MM environment. Then U(λ) = U₀ + λ (U_QM − U_removed);
+page 3 places it on the ranks ([D3.7, option C](03-parallelization.md#option-c-the-mm-task-computes-u₀-as-plain-mm-the-replaced-terms-are-subtracted-the-qm-task-adds-its-part)).
 
 **Benefits**
-- The main MM force provider never sees a changed parameter.
-- The replaced MM energy is an explicit number, useful for debugging.
+- The main MM force provider never sees a changed parameter: at every λ it is
+  a plain MM evaluation, with plain kernels, one charge set and one PME pass.
+- The replaced MM energy is an explicit number, useful for debugging and for
+  checking against sander, whose topology edit removes exactly that energy.
+- In an MM → QM/MM change, λ weights only the region's difference,
+  U_QM − U_removed, so dU/dλ is formed from region-sized numbers.
 
 **Limitations**
 - The second force provider still needs a list of the replaced terms (option C), so
@@ -1551,7 +1560,25 @@ This is the subtractive (ONIOM) composition of the QM and ML regions page.
   cancellation costs precision.
 
 **Performance**
-- The same two charge sets as option C, plus the subtracted terms.
+- The subtracted electrostatics needs a reciprocal pass whose sources are the
+  region's charges only; its FFT and force gather still cover the whole grid
+  and every atom. In an MM → QM/MM λ window that replaces option C's second
+  charge set, at about the same cost. In a plain QM/MM run (no λ) it is one
+  pass more than option C, which needs only the pass with the region's
+  charges zeroed.
+- The energy of the subtracted electrostatics needs no extra pass: it is
+  Σ_{a∈L} q_a φ_a − ½ Σ_{a,b∈L} q_a q_b G_ab, from the potential φ of D2.2 at
+  the region's atoms and a sum over the region's own pairs (G is the pair
+  function of the MM electrostatics). Only the forces need the pass.
+- The region's bonded terms and pairs are computed twice: once in U₀, once
+  subtracted.
+
+**Remove or subtract is a choice of composition, not of data.** Both use the
+same parameter-builder output: the block of replaced terms, and the second
+charge set (subtract needs the difference of the two). So one Hamiltonian
+can remove (cheaper for a plain QM/MM run) and another subtract (an
+MM → QM/MM λ window whose MM part stays plain MM), with no change to the
+Topology, the State or the stored parameters.
 
 ### What the choice costs in the inner loop, and what is done once
 
@@ -1634,7 +1661,12 @@ the result lives:
   replaced has to be recovered by comparing two topologies.
 
 Option B's flags cost vectorization and record nothing. Option D needs the
-same lists and loses precision to cancellation. An edited topology is still
+same lists and keeps the rounding of the region's internal terms in U₁'s
+forces. It costs one more reciprocal pass in a plain QM/MM run, but it keeps
+the MM part of an MM → QM/MM change plain MM. Because remove and subtract
+use the same data (see option D), choosing option C's storage does not rule
+out option D's composition for that case
+([D3.7](03-parallelization.md#d37-work-shared-by-an-mm--qmmm-pair)). An edited topology is still
 useful as an exported file, for checking against sander: written on request,
 clearly named, and never read back as the system.
 
@@ -2909,7 +2941,7 @@ terms. The QM and ML force providers and the other plugins do not read it.
 Their calculations cannot be cut along the ranks' regions (a QM region may
 cross several regions, an ML model may need whole molecules or a whole
 neighborhood), so they receive their atoms in another form, through the
-plugin interface; [page 3](03-parallelization.md) discusses which.
+plugin interface; page 3 discusses which ([D3.8](03-parallelization.md#d38-what-the-qm-ml-and-other-plugin-force-providers-receive)).
 
 Whether the local bonded terms keep a type index or carry their own
 parameters (k and r0 for a bond, E = k (r − r0)²) is still open. Each term

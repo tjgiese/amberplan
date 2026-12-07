@@ -17,9 +17,12 @@
 > [tentative design](#tentative-design) names the option suggested for each
 > question. Each section compares its question with how GROMACS, LAMMPS and
 > sander/pmemd handle it: sander and pmemd as checked in the Amber source,
-> GROMACS and LAMMPS as checked in their online documentation. Not compared
-> yet: LAMMPS in [D3.7](#d37-work-shared-by-an-mm--qmmm-pair), and how GROMACS hands its ranks to a QM program
-> in [D3.8](#d38-handing-a-tasks-communicator-to-a-force-provider) (its documentation does not say).
+> GROMACS and LAMMPS as checked in their online documentation, and GROMACS's
+> QM/MM and neural-network interfaces also in its source code. Not compared
+> yet: LAMMPS in [D3.7](#d37-work-shared-by-an-mm--qmmm-pair), and how LAMMPS
+> collects the atoms it sends to a QM code in
+> [D3.8](#d38-what-the-qm-ml-and-other-plugin-force-providers-receive) (its
+> documentation does not say).
 
 1. [D3.1 Dividing the ranks into groups](#d31-dividing-the-ranks-into-groups)
 2. [D3.2 Dividing a group's ranks among tasks](#d32-dividing-a-groups-ranks-among-tasks)
@@ -29,9 +32,10 @@
 6. [D3.6 Domain decomposition, in outline](#d36-domain-decomposition-in-outline)
    (an outline, no options)
 7. [D3.7 Work shared by an MM → QM/MM pair](#d37-work-shared-by-an-mm--qmmm-pair)
-8. [D3.8 Handing a task's communicator to a force provider](#d38-handing-a-tasks-communicator-to-a-force-provider)
-9. [D3.9 Exchanges between groups](#d39-exchanges-between-groups)
-10. [D3.10 Sums over ranks, and reproducibility](#d310-sums-over-ranks-and-reproducibility)
+8. [D3.8 What the QM, ML and other plugin force providers receive](#d38-what-the-qm-ml-and-other-plugin-force-providers-receive)
+9. [D3.9 Handing a task's communicator to a force provider](#d39-handing-a-tasks-communicator-to-a-force-provider)
+10. [D3.10 Exchanges between groups](#d310-exchanges-between-groups)
+11. [D3.11 Sums over ranks, and reproducibility](#d311-sums-over-ranks-and-reproducibility)
 
 Then the [starting assumptions](#starting-assumptions-for-discussion) the
 suggestions rest on, and the [tentative design](#tentative-design): the
@@ -46,7 +50,7 @@ Code samples are modern C++ (C++20): data in standard
 [owning pointers](CPP_WORDS.md#owning-pointer) (smart pointers),
 [raw pointers](CPP_WORDS.md#raw-pointer) and [handles](CPP_WORDS.md#handle)
 only at the MPI and plugin C interfaces, and no manual allocation (`new`).
-The samples in D3.1–D3.10 are illustrations, simplified to show one idea.
+The samples in D3.1–D3.11 are illustrations, simplified to show one idea.
 The tentative design at the bottom is the exception: it is proposed code,
 complete enough for the later pages to build on.
 
@@ -118,7 +122,7 @@ Two words of this design describe the answer.
 **Group.** A set of ranks with its own MPI communicator that steps one or
 more systems together. Every rank belongs to exactly one group. Groups run
 side by side and talk to each other only for exchanges
-([D3.9](#d39-exchanges-between-groups)). Rank 0 of a group is its
+([D3.10](#d310-exchanges-between-groups)). Rank 0 of a group is its
 **leader**. Closest in sander and pmemd: the ranks that run one line of a
 groupfile, except that a group can hold several systems (D2.10).
 
@@ -147,7 +151,7 @@ flowchart TB
     G2 --> T2["task 'mm': ranks 0–7<br/>the MM force provider"]
     G2 --> T3["task 'qm': ranks 0–127<br/>(or 8–127)<br/>the QM plugin"]
     T2 --> W["one system's MM work divided among ranks 0–7:<br/>every atom on every rank, one region per rank (D3.5);<br/>domain decomposition later (D3.6)"]
-    L["leaders: rank 0 of each group"] -.->|"exchanges (D3.9)"| G1 & G2
+    L["leaders: rank 0 of each group"] -.->|"exchanges (D3.10)"| G1 & G2
 ```
 
 Who talks to whom, and how often:
@@ -156,8 +160,8 @@ Who talks to whom, and how often:
 |---------|------|-----------|
 | rank 0 and the other ranks | the input: topologies, Hamiltonians, states ([D3.4](#d34-what-each-rank-receives)) | once, at setup |
 | the ranks of one task | forces summed (every atom on every rank, [D3.5](#d35-dividing-one-systems-mm-work-among-the-ranks-of-its-task)), or ghost coordinates and forces (domain decomposition, [D3.6](#d36-domain-decomposition-in-outline)) | every step |
-| the tasks of one group | nothing for the coordinates, which every rank holds (D2.13); the QM task's energy and forces go to the MM task (what exactly: the energy and plugin page, [page 5](05-plugins-mpi-and-library-versions.md)) | every step |
-| the group leaders | the labels or the states of an exchange (D3.9) | every few hundred steps |
+| the tasks of one group | nothing for the coordinates, which every rank holds (D2.13), so each rank of a QM task builds its plugin's request itself ([D3.8](#d38-what-the-qm-ml-and-other-plugin-force-providers-receive)); the QM task's energy and forces go to the MM task (what exactly: the energy and plugin page, [page 5](05-plugins-mpi-and-library-versions.md)) | every step |
+| the group leaders | the labels or the states of an exchange (D3.10) | every few hundred steps |
 
 Threads inside a rank are not part of the first design (parallelism starts
 with MPI, a [starting assumption](#starting-assumptions-for-discussion)).
@@ -172,7 +176,9 @@ What the kinds of simulation need, from page 1's "Parallel" column:
 - replica exchange and nonequilibrium switching: exchanges between groups;
 - QM/MM, ML/MM and several QM regions: a QM or ML force provider per region,
   on all of the group's ranks or on a task of its own (it needs no ranks of
-  its own: D3.3);
+  its own: D3.3), receiving its atoms and embedding charges in a request of
+  their own, not cut along the ranks' regions
+  ([D3.8](#d38-what-the-qm-ml-and-other-plugin-force-providers-receive));
 - MM → QM/MM: the same ranks for U₀ and U₁, or two groups building the lists
   in tandem ([D3.7](#d37-work-shared-by-an-mm--qmmm-pair)).
 
@@ -557,7 +563,7 @@ over all the group's ranks that runs the MM force provider and the QM plugin
 one after the other on one communicator, as sander does. The split becomes
 one call per task instead of one per group. The fixed task order also keeps
 the sums in a fixed order, which
-[D3.10](#d310-sums-over-ranks-and-reproducibility) needs.
+[D3.11](#d311-sums-over-ranks-and-reproducibility) needs.
 
 ## D3.4 What each rank receives
 
@@ -601,7 +607,7 @@ broadcast(run, world.handle(), 0);                      // page 2's two calls, o
 
 Rank 0 packs, for each group, the topologies, Hamiltonians and states its
 systems use, each shared object once, plus the Hamiltonians its exchanges may
-bring ([D3.9](#d39-exchanges-between-groups)). It sends each group's bytes
+bring ([D3.10](#d310-exchanges-between-groups)). It sends each group's bytes
 to the group's leader, which broadcasts them inside its group.
 
 ```cpp
@@ -611,7 +617,7 @@ if (world.rank() == 0) {                                 // rank 0 is the leader
         send_bytes(pack_group(run, plan.groups[g]), leaders, /*to=*/g);
     bytes = pack_group(run, plan.groups[0]);
 } else if (group.rank() == 0) {
-    bytes = receive_bytes(leaders, /*from=*/0);          // the leaders' communicator (D3.9)
+    bytes = receive_bytes(leaders, /*from=*/0);          // the leaders' communicator (D3.10)
 }
 broadcast_bytes(bytes, group);                           // the size, then the bytes
 unpack_group(bytes, run);                                // one shared_ptr per shared object
@@ -625,7 +631,7 @@ unpack_group(bytes, run);                                // one shared_ptr per s
 **Limitations**
 - The plan must list what each group may need. The systems name their
   topology and Hamiltonian already; exchanges of Hamiltonians between groups
-  add to the list (D3.9).
+  add to the list (D3.10).
 - Two stages (rank 0 to the leaders, then inside each group) instead of one
   broadcast.
 
@@ -785,7 +791,7 @@ void mm_forces(MmWorkspace& ws, const State& s, const Communicator& task, Evalua
     ws.gather(s.atoms.xyz);              // the region and the atoms around it, packed
     mm_kernels(ws);                      // pairs and bonded terms of this region only
     ws.scatter_forces(eval.force);       // packed slots -> the full-size force array (+=)
-    sum_over_ranks(eval.force, task);    // D3.10: every rank gets every force, the same bits
+    sum_over_ranks(eval.force, task);    // D3.11: every rank gets every force, the same bits
 }
 
 // The reference kernel's share: an even slice of each term block, fixed at setup.
@@ -812,7 +818,10 @@ fills from the rank's owned atoms and ghosts instead of from every atom
   near a region is already on the rank.
 - Every rank has every coordinate, so SHAKE, the integrator, the output and
   the QM and ML force providers need no further communication. A QM plugin
-  on the same ranks finds its region's coordinates already there (D2.13).
+  on the same ranks finds its region's coordinates already there (D2.13);
+  what it receives is
+  [D3.8](#d38-what-the-qm-ml-and-other-plugin-force-providers-receive)'s
+  question.
 - The pair work is divided in space, so each rank's pairs are compact in
   memory, and its pair count follows the density of its region.
 - The kernels take a packed working copy and local term lists, as page 2
@@ -906,7 +915,7 @@ workspace, divides the pair work in space. Its last step is a variant worth
 keeping in view: integrating each atom on one rank and then gathering the
 coordinates moves as much data as summing the forces onto every rank, and it
 does not need the summed forces to be bit-identical on every rank
-([D3.10](#d310-sums-over-ranks-and-reproducibility)).
+([D3.11](#d311-sums-over-ranks-and-reproducibility)).
 
 Sources: [GROMACS mdrun performance](https://manual.gromacs.org/current/user-guide/mdrun-performance.html),
 [domain decomposition](https://manual.gromacs.org/current/reference-manual/algorithms/parallelization-domain-decomp.html);
@@ -1042,11 +1051,20 @@ topology, the terms the QM region replaces in their own block, two charge
 sets) and shows that the shared block and the Lennard-Jones pairs are
 computed once and count for both.
 
+How U₁'s MM part is formed is page 2's question, with two answers. **Remove**
+([D2.5](02-data-structures.md#d25-where-the-parameters-actually-used-live)
+option C, its current suggestion): U₁'s MM part leaves out the terms the QM
+region replaces and sees a second charge set with the region's charges
+zeroed. **Subtract** ([D2.5 option D](02-data-structures.md#option-d-subtract-instead-of-remove)):
+U₁ = U₀ − U_removed + U_QM, where U_removed is the MM energy of exactly the
+replaced terms. This section asks which ranks compute which part.
+
 The operator pointed out (2026-12-04) that two systems could also compute
 the shared terms once: they only have to agree on how to divide them between
 themselves, and a parallel neighbor-list build by spatial decomposition
-could make the lists for both systems at once, in tandem. That gives two
-options.
+could make the lists for both systems at once, in tandem. That gives
+options A and B. The operator's proposal of 2026-12-07, the subtractive
+form placed on the ranks, is option C.
 
 ### Option A: one system on one group; U₀ and U₁ from one pass
 
@@ -1103,13 +1121,83 @@ exchange_forces(partner, eval.force, leaders);
   forces of both energies on the same coordinates every step, so the two
   "systems" must exchange forces on all atoms and keep identical coordinates:
   they are really one system split over two groups.
-- Groups otherwise talk only for exchanges ([D3.9](#d39-exchanges-between-groups)); this adds messages
+- Groups otherwise talk only for exchanges ([D3.10](#d310-exchanges-between-groups)); this adds messages
   between groups every step.
 
 **Performance**
 - The shared work is divided, but every step adds a message of about 3n
   doubles between the groups, and a step costs the slower group plus that
   exchange.
+
+### Option C: the MM task computes U₀ as plain MM; the replaced terms are subtracted; the QM task adds its part
+
+The operator's proposal (2026-12-07). The MM force provider runs on the MM
+task's communicator exactly as in a plain MM run, with the charges and terms
+as read: that is U₀ and its forces. A small second MM force provider computes
+only the terms the QM region replaces, U_removed: the bonded terms inside the
+region, the pairs inside it, and the electrostatics of the region's MM
+charges with everything else. The QM plugin computes the QM self-energy of
+the region and its interaction with the MM environment, U_QM. Then
+
+U₁ = U₀ − U_removed + U_QM, so U(λ) = (1 − λ) U₀ + λ U₁ = U₀ + λ (U_QM − U_removed)
+
+and dU/dλ = U_QM − U_removed. This is page 2's
+[D2.5 option D](02-data-structures.md#option-d-subtract-instead-of-remove) (subtract
+instead of remove), placed on the ranks.
+
+```cpp
+// One Hamiltonian, weights from page 2 (Weight: w = c, c·(1 − λ) or c·λ):
+h.force_providers = {
+    {mm_kernels(),      all, Weight::constant(+1)},     // U₀: plain MM, every λ, on task "mm"
+    {mm_kernels(),      L,   Weight::linear(lam, -1)},  // − λ U_removed: the replaced terms only
+    {qm_plugin("dftb"), L,   Weight::linear(lam, +1)},  // + λ U_QM, on task "qm"
+};
+GroupPlan g{ .name = "mm-to-qmmm", .size = 72,
+             .tasks = { {"mm", 0, 8}, {"qm", 8, 64} },   // the correction runs on either task
+             .systems = {0} };
+```
+
+**Benefits**
+- The MM evaluation is a plain MM evaluation at every λ: the same kernels,
+  parameters, pair list and PME charges as a plain MM run, on the MM
+  communicator. Nothing QM-specific enters the main MM kernels, which matters
+  most for the GPU kernels.
+- λ weights only the region's difference, U_QM − U_removed. dU/dλ comes from
+  region-sized numbers, not from the difference of two whole-system
+  energies.
+- The QM-specific MM work is one small, separate force provider. Its energy
+  is the MM energy sander's topology edit removes, so it can be tested
+  against sander directly.
+
+**Limitations**
+- U_removed is not local. The region's MM charges interact with every MM
+  atom and its periodic images, so the subtracted electrostatics needs a
+  long-range part of its own: a reciprocal sum whose sources are only the
+  region's charges (and any boundary charge the link-atom rules move).
+- The region's internal terms (its electrostatics and 1-4 terms, which are
+  large) are computed in U₀ and subtracted again, so their rounding stays in
+  U₁'s forces. Option A never computes them.
+- It needs page 2's D2.5 option D, which page 2 does not currently suggest.
+
+**Performance**
+- The MM task does one plain MM evaluation, at the cost of plain MM.
+- The correction is the region's bonded terms and pairs (a few hundred atoms'
+  worth) plus one reciprocal pass. Its sources are only the region's
+  charges, but the FFT and the force gather cover the whole grid and every
+  atom, so that pass costs about as much as a PME reciprocal pass. Option A's
+  second charge set costs the same in a λ window, so the two options cost
+  about the same there.
+- The energy of the correction needs no extra pass. With the potential φ
+  that page 2's force records carry
+  ([D2.2](02-data-structures.md#d22-coordinates-velocities-and-forces)), the
+  removed electrostatic energy is Σ_{a∈L} q_a φ_a − ½ Σ_{a,b∈L} q_a q_b G_ab:
+  the region's φ values, minus a sum over the region's own pairs (G is the
+  pair function of the MM electrostatics, periodic images included). Only the
+  forces on the MM atoms need the extra pass.
+- The QM part's own long-range embedding, if it uses an Ewald-type sum of the
+  QM charges (as sander's QM/MM Ewald does), has the same sources as the
+  correction's reciprocal pass. The two could be one sum over the change in
+  the region's charges. That is for the long-range pages (7 and 9) to check.
 
 ### How other MD packages do it
 
@@ -1154,7 +1242,306 @@ option A gives: one list, built once (by spatial decomposition, once
 [D3.6](#d36-domain-decomposition-in-outline) is built), serving both energies. Tasks give each part of the calculation its
 own rank count, which is what option B's separate groups were for.
 
-## D3.8 Handing a task's communicator to a force provider
+Option C uses option A's layout. The two differ only in how U₁'s MM part is
+formed, which page 2's D2.5 decides: with its option C (remove), choose
+option A here; with its option D (subtract), choose option C here.
+
+## D3.8 What the QM, ML and other plugin force providers receive
+
+**The decision:** what does a plugin force provider (a QM code, an ML model,
+any other plugin) receive through the plugin interface each step, given that
+its calculation cannot be divided along the ranks' regions of space?
+
+[D2.13, option D](02-data-structures.md#option-d-every-rank-holds-every-atom-the-mm-kernels-work-on-a-sorted-copy-of-the-ranks-region)
+gives the CPU MM kernels a working copy cut along the ranks' regions, the
+`MmWorkspace`, and keeps it for the MM kernels only. The Lennard-Jones pairs
+between a QM region and its environment, and the bonded terms that cross the
+boundary, are MM terms
+([D2.5](02-data-structures.md#d25-where-the-parameters-actually-used-live))
+and stay there. A plugin's own work does not divide along the regions:
+- **A QM region crosses regions.** An active site of 100 atoms spans the
+  regions of several ranks, but its SCF couples every atom of the region
+  with every other: it is one calculation, whichever region each atom is in.
+- **An ML model needs whole molecules or a neighborhood.** A model of one
+  ligand needs all of the ligand's atoms at once. A model of each atom's
+  surroundings needs every atom within its reach: its cutoff, times the
+  number of message-passing layers for a graph network. Neither follows the
+  regions' boundaries.
+- **The embedding field of a QM region comes from the MM atoms around it.**
+  In electrostatic embedding
+  ([page 9](09-qm-ml-regions.md#6-one-qm-region-in-electrostatic-embedding-decided))
+  the QM code needs the positions and charges of the MM atoms near the
+  region, virtual sites included
+  ([D2.9](02-data-structures.md#d29-particles-that-qmmm-adds-or-treats-differently)),
+  and the long-range part of their potential by one of
+  [page 9's routes](09-qm-ml-regions.md#9-long-range-electrostatics-the-supported-routes)
+  (surface charges, or the ambient-potential grid). The near charges lie in
+  many regions, and the long-range part comes from PME, whose work the MM
+  task divides.
+
+Inside the plugin, the work is divided among the ranks of its task by the
+plugin's own rules (an SCF by atoms or by matrix blocks, an ML model by
+batches); [D3.9](#d39-handing-a-tasks-communicator-to-a-force-provider) says
+how the plugin gets the task's communicator. The question here is what the
+engine hands it for each **fragment**: one use of a plugin by one system
+(page 5's word; on page 2, one `ForceProviderUse`). Page 5's draft began
+this question for a QM task with ranks of its own ([page 5, section 4](05-plugins-mpi-and-library-versions.md#4-a-step-with-a-qm-task));
+this section takes it up for every plugin, including one that shares the MM
+ranks.
+
+### Option A: the whole system, as every rank holds it
+
+The plugin receives the state's full coordinate array (every atom, in
+topology order, D2.13), the charges and the box, plus its fragment's
+selection as global ids. It picks out its atoms, builds its own embedding
+list and neighborhoods, and returns forces on any atom. This is option A of
+page 5's draft.
+
+```cpp
+// On every rank of the plugin's task: the whole system, in topology order (D2.13).
+plugin.evaluate(f.id, s.atoms.xyz, charges, s.box,     // 3n doubles; local index = global id
+                eval.force);                           // forces on any atom, added in (+=)
+```
+
+**Benefits**
+- No copy: every rank of the task already holds the array, and the plugin
+  reads it through a pointer and a count (page 5's rule for coordinates).
+- The plugin can use any atoms it wants (a whole molecule, a neighborhood of
+  any reach) without the engine knowing why.
+
+**Limitations**
+- Each plugin repeats what the engine does anyway: picking its atoms, making
+  the region whole across the periodic boundary, the embedding list, and the
+  link atoms, which the engine places
+  ([page 9, link atoms](09-qm-ml-regions.md#7-link-atoms-decided)).
+- The plugin and the engine both decide which charges the region sees (page
+  2's charge sets), and the two choices can drift apart.
+- The interface assumes that a rank holds every atom. Under domain
+  decomposition ([D3.6](#d36-domain-decomposition-in-outline)) no rank does,
+  so every step would first gather the whole system.
+
+**Performance**
+- Free on the CPU path. Under domain decomposition, a gather of 3n doubles
+  per step (2.4 MB for 100,000 atoms): small next to an ab initio step, not
+  next to a fast ML model.
+- A model on a GPU uploads the whole array each step unless it selects its
+  atoms first.
+
+### Option B: a request per fragment, built by the engine
+
+For each fragment and evaluation the engine builds a compact request with
+what the plugin computes with, in the plugin's own order:
+- the plugin's atoms: a QM region, whole molecules, or a neighborhood (the
+  atoms within the reach the plugin declares, rebuilt with the neighbor
+  list), followed by the link atoms the engine places;
+- for electrostatic embedding, the positions and charges of the MM atoms
+  near the region, chosen with the neighbor list
+  ([page 6](06-neighbor-lists.md)), and the long-range part by page 9's
+  route: more point charges (the surface layer) or the ambient-potential
+  grid.
+
+Each rank of the plugin's task builds the same request from the coordinates
+it holds. Every rank holds every atom (D2.13), so this is a copy in memory
+with no messages, whether the plugin shares the MM ranks or has ranks of its
+own. The results come back in the request's layout and are added into the
+full-size force array by global id. The one input that comes from divided
+work is the long-range potential: PME computes it over the MM task's ranks,
+and it is summed over the task
+([D3.11](#d311-sums-over-ranks-and-reproducibility)) before the plugin
+runs.
+
+```cpp
+struct PluginRequest {                              // one per fragment and evaluation; engine-owned
+    std::vector<AtomId> atoms;                      // the plugin's atoms: fixed at setup, or rebuilt
+                                                    // with the neighbor list for a neighborhood
+    std::vector<double> xyz;                        // their coordinates, interleaved, the region made
+                                                    // whole across the box; then the link atoms
+    std::vector<AtomId> embed;                      // MM atoms near the region (page 6); empty for ML
+    std::vector<double> embed_xyz, embed_charge;    // interleaved; one charge each (D2.9: M sites too)
+};
+struct PluginResult {
+    double energy = 0.0;
+    std::vector<double> force, embed_force;         // the request's layouts
+};
+
+// Every step, on every rank of the plugin's task: copies only, no messages (D2.13).
+void fill(PluginRequest& r, const Fragment& f, const State& s, std::span<const double> q) {
+    copy_xyz_by_id(s.atoms.xyz, r.atoms, r.xyz);    // local index = global id
+    make_whole(r.xyz, s.box);                       // one piece across the periodic boundary
+    append_link_atoms(f.links, s.atoms.xyz, r.xyz); // the engine places them (page 9)
+    copy_xyz_by_id(s.atoms.xyz, r.embed, r.embed_xyz);
+    copy_by_id(q, r.embed, r.embed_charge);         // the charge set the coupling names (D2.5)
+}
+// After amb_eval (page 5): the link-atom forces go to their QM and MM atoms, then
+add_by_id(res.force, r.atoms, eval.force, w);       // += into the full-size array, weighted
+add_by_id(res.embed_force, r.embed, eval.force, w);
+```
+
+**Benefits**
+- One form serves every case: a QM region across several regions, a whole
+  molecule and a neighborhood are each a list of global ids, and the ranks'
+  regions never appear in the interface.
+- The plugin sees atoms and point charges (and, for the composite Ewald
+  route, the grid), which every QM package that accepts point charges
+  understands. Link atoms, periodic images, virtual sites and the boundary
+  charges are handled once, by the engine, as page 5's draft also suggests.
+- The interface does not change under domain decomposition. Only the filling
+  does: the request's atoms are gathered from their owners, just as the
+  workspace then fills from owned atoms and ghosts (D3.6).
+- The request documents the embedding: what the QM code computed with can be
+  written out and checked.
+
+**Limitations**
+- The engine must know what each kind of plugin needs: which atoms, how far
+  a neighborhood reaches, whether it takes embedding charges. The capability
+  report has to say so (page 5).
+- One copy per step on every rank of the task.
+- A model with a long reach around a large region makes a large request. For
+  an ML potential over most of the system, the request is nearly the whole
+  system, which is option C's case.
+
+**Performance**
+- The copy is small: a QM region of 100 atoms with 3,000 embedding charges
+  is about 100 KB, negligible next to the QM step.
+- No messages on the CPU path. Under domain decomposition, a gather of the
+  request's atoms only, far less than option A's 3n doubles.
+- A model on a GPU uploads only its own atoms.
+
+### Option C: each rank's piece; the plugin works like an MM kernel
+
+The plugin is called on every rank of its task with its atoms in that rank's
+region, plus copies of the atoms around them out to its reach (ghosts), and
+computes the energy of the atoms in the region, as the MM kernels do with
+the workspace. The halo is as wide as the model's reach: its cutoff times
+its number of message-passing layers, plus the neighbor-list skin.
+
+```cpp
+// Each rank of the task: the plugin's atoms in this rank's region, then ghosts out to its reach.
+const double reach = caps.n_interactions * caps.cutoff + skin;   // e.g. 2 × 7.5 Å + 1 Å
+RegionPiece piece = region_piece(f.atoms, my_region, s.atoms, reach);  // own atoms, then ghosts
+plugin.evaluate_local(piece.xyz, piece.n_own, piece.force);     // the energy of its own atoms only
+piece.add_forces(eval.force);       // ghost forces too (+=); then the sum over the task (D3.11)
+```
+
+**Benefits**
+- The plugin's work is divided like the MM work, so an ML potential over
+  the whole system scales with the ranks. Under domain decomposition it is
+  the only option that never collects the plugin's atoms on one rank.
+- Each rank's piece is compact in memory, like the workspace.
+
+**Limitations**
+- Only for a model whose energy is a sum of local contributions within a
+  finite reach. A QM SCF couples the whole region; a model of one molecule,
+  or one that balances charges over a molecule, needs the molecule at once;
+  the embedding field is not local either. So it cannot be the only form.
+- The plugin must tell its own atoms from ghosts and count each energy
+  once: the engine's division reaches into the interface.
+- The halo grows with each message-passing layer: two layers of 7.5 Å need
+  16 Å, wider than the MM cutoff.
+
+**Performance**
+- With every atom on every rank it saves nothing over option B: the atoms
+  are already there. It pays off under domain decomposition, for ML
+  potentials over most of the system, one of the runs for which page 2 says
+  dividing the atoms would still pay off
+  ([D2.13](02-data-structures.md#when-dividing-the-atoms-in-space-would-still-pay-off)).
+
+### How other MD packages do it
+
+- **sander** keeps every atom on every rank
+  ([D3.5](#d35-dividing-one-systems-mm-work-among-the-ranks-of-its-task))
+  and builds a compact copy
+  for the QM code on every rank, every step. `qm_mm`
+  (`AmberTools/src/sander/qm_mm.F90`) calls `qm_fill_qm_xcrd` (or
+  `qm_fill_qm_xcrd_periodic` for a periodic box), which loops over all atoms
+  of the full coordinate array: it finds the MM atoms within `qmcut` of the
+  QM region (`qm_mm_pair_list`) and packs their coordinates and scaled
+  charges into `qm_xcrd`, four numbers per atom (x, y, z, charge). The QM
+  atoms' coordinates go into `qm_coords`, and `position_link_atoms` adds the
+  link atoms. The interfaces to external QM programs receive these arrays
+  (`qm2_extern_get_qm_forces` takes `qm_coords`, `nclatoms` and `qm_xcrd`),
+  and in a parallel run "only one thread needs to call the EXTERN program"
+  (`qm2_extern_module.F90`): the other ranks return zero forces, so the
+  forces count once in the sum over ranks. sander's own semiempirical code
+  divides its work by QM atoms (`nquant_nlink_istart` to `nquant_nlink_iend`
+  in `AmberTools/src/sqm/qm2_get_qm_forces.F90`), reduces the Fock matrix to
+  one rank "to do diagonalisation" (`qm2_cpt_fock_and_energy` in
+  `qm2_scf.F90`), and broadcasts the density matrix back (`qm2_densmat`).
+  With QM Ewald, the potential of the MM atoms at the QM atoms is computed
+  divided among the ranks (`qm_ewald_mm_pot`, called from `qm2_energy.F90`)
+  and, for DFTB, which runs on one rank only, summed to that rank first
+  (`mpi_reduce`). The Ewald forces on all MM atoms are added on every rank,
+  because "Parallel division in the Ewald code occurs over K vectors, so all
+  threads have part of the forces on every atom" (`qm_mm.F90`). That is
+  option B: a request built from replicated data.
+- **pmemd** has no QM/MM in the checked source: its input reader sets
+  `ifqnt = 0 ! not supported...` and stops if the input asks for it
+  (`src/pmemd/src/mdin_ctrl_dat.F90`).
+- **GROMACS** divides the atoms among its ranks (D3.5, option C) and gathers
+  what its QM and ML interfaces need every step. The QM/MM interface to
+  CP2K (`src/gromacs/applied_forces/qmmm/qmmmforceprovider.cpp`) writes the
+  coordinates of each rank's local QM and MM atoms into a zeroed array of
+  the whole system and sums it over the ranks ("If we are in MPI / DD
+  conditions then gather coordinates over nodes"), so every rank gets every
+  atom; all ranks then call CP2K, and each adds the forces on its own atoms.
+  CP2K places the link atoms itself ("This is done within CP2K by adding a
+  hydrogen atom to complete the valence of the QM region", in the QM/MM
+  documentation). The neural-network-potential interface
+  (`src/gromacs/applied_forces/nnpot/nnpotforceprovider.cpp`) gathers only
+  the model's input atoms the same way ("in case of dom dec, distribute
+  positions to all ranks"), runs the model on one rank ("for now: only do
+  inference on main rank", `torchmodel.cpp`), and sums the forces back over
+  the ranks. Under domain decomposition it refuses models that take a pair
+  list ("NNPot with pair list input does not support domain decomposition")
+  and electrostatic embedding. The QM/MM interface is option A, gathered;
+  the network potential is option B, without embedding.
+- **LAMMPS:** `fix mdi/qmmm` in its direct mode "passes the coordinates and
+  charges of each MM atom to the quantum code", together with the QM atoms,
+  and receives forces on both. In its potential mode it passes instead "the
+  coordinates of each QM atom and a Coulomb potential for each QM atom",
+  computed by LAMMPS from "a Coulombics-only calculation for the entire
+  system". The documentation does not say how the atoms are collected from
+  the processors. ML potentials run as pair styles on each processor's own
+  atoms and ghosts: with the `unified` keyword, `pair_style mliap` can build
+  neighbor lists that include the neighbors of ghost atoms ("ghostneigh"),
+  and the documentation then recommends a wider ghost cutoff, in its example
+  `ninteractions × cutdist + skin` (2 × 7.5 + 1.0). The direct mode is a
+  request whose embedding is every MM atom, between options A and B; the
+  potential mode is option B with the long-range field computed by the MD
+  code; the ML pair styles are option C.
+
+The contrast: sander and GROMACS both give the QM code the whole region in
+one piece. GROMACS, which divides its atoms, pays for that with a sum over
+a whole-system array every step; sander, with every atom on every rank,
+builds its copy with no messages, as option B would. Only LAMMPS's ML pair
+styles divide a plugin's work along the ranks' regions (option C), and only
+for models with a finite reach.
+
+Sources: [GROMACS QM/MM](https://manual.gromacs.org/current/reference-manual/special/qmmm.html);
+GROMACS source: [QM/MM force provider](https://github.com/gromacs/gromacs/blob/main/src/gromacs/applied_forces/qmmm/qmmmforceprovider.cpp),
+[neural network potential force provider](https://github.com/gromacs/gromacs/blob/main/src/gromacs/applied_forces/nnpot/nnpotforceprovider.cpp)
+and [its model](https://github.com/gromacs/gromacs/blob/main/src/gromacs/applied_forces/nnpot/torchmodel.cpp);
+[LAMMPS fix mdi/qmmm](https://docs.lammps.org/fix_mdi_qmmm.html),
+[pair_style mliap](https://docs.lammps.org/pair_mliap.html).
+
+### Suggested choice: option B; option C later, for ML potentials over most of the system
+
+**Why:** it is the one option that serves a QM region across regions, a
+whole molecule, a neighborhood and the embedding field alike, because each
+is a list of global ids rather than a piece of a rank's region. It fits
+page 2's suggestion
+([D2.13](02-data-structures.md#d213-atom-indices-when-the-atoms-are-divided-among-ranks)):
+with every atom on every rank, the request is a copy in memory with no
+messages, and the `MmWorkspace` stays with the MM kernels. The request also
+survives domain decomposition, where only its filling changes. Option C
+stays in view, as a capability a plugin declares, for local ML potentials
+over most of the system once domain decomposition is built
+([D3.6](#d36-domain-decomposition-in-outline)). The request's C form, and
+what the capability report declares (the atoms, the reach, the embedding),
+are on the energy and plugin page
+([page 5](05-plugins-mpi-and-library-versions.md)).
+
+## D3.9 Handing a task's communicator to a force provider
 
 **The decision:** how does an MPI-parallel plugin get its task's
 communicator, given that MPI handles are not portable between MPI libraries?
@@ -1285,19 +1672,28 @@ case MpiMode::Worker:    worker = WorkerPlugin::launch(worker_command, shm);   b
   a QM server started separately, through `MPI_Lookup_name` and
   `MPI_Comm_connect` (`qm2_extern_genmpi_module.F90`). Both are forms of
   option B: the QM program runs as its own job.
-- **GROMACS** links CP2K into mdrun as a library (libcp2k) for QM/MM; its
-  documentation does not say how CP2K gets its ranks.
+- **GROMACS** links CP2K into mdrun as a library (libcp2k) for QM/MM. Its
+  documentation does not say how CP2K gets its ranks; its source does: in a
+  parallel run, GROMACS creates CP2K's force environment on its own
+  communicator, passed as a Fortran handle
+  (`cp2k_create_force_env_comm(..., MPI_Comm_c2f(mpiComm.comm()))` in
+  `src/gromacs/applied_forces/qmmm/qmmmforceprovider.cpp`). It refuses
+  more than one thread-MPI rank: "Using GROMACS with CP2K requires the
+  GROMACS build to be configured with an MPI library or to use a single
+  thread-MPI rank". That is option A, Fortran handle included.
 
 The contrast: LAMMPS shows both halves of option D in one package, the
 communicator handed to a library (with a Fortran-integer variant, as in
-option A) and a separate program for codes that cannot be linked. sander's
+option A) and a separate program for codes that cannot be linked. GROMACS
+hands CP2K its communicator as a Fortran handle, as option A does. sander's
 external interfaces are all option B, with a file or an MPI connection in
 place of shared memory.
 
 Sources: [LAMMPS library: creating an instance](https://docs.lammps.org/Library_create.html),
 [fix mdi/qmmm](https://docs.lammps.org/fix_mdi_qmmm.html),
 [MDI howto](https://docs.lammps.org/Howto_mdi.html);
-[GROMACS QM/MM](https://manual.gromacs.org/current/reference-manual/special/qmmm.html).
+[GROMACS QM/MM](https://manual.gromacs.org/current/reference-manual/special/qmmm.html),
+[GROMACS QM/MM force provider source](https://github.com/gromacs/gromacs/blob/main/src/gromacs/applied_forces/qmmm/qmmmforceprovider.cpp).
 
 ### Suggested choice: option D, with option A as the normal case
 
@@ -1306,7 +1702,7 @@ cluster, get native MPI with no copies. A plugin that cannot share the
 engine's MPI still runs, through the worker path the ML libraries need
 anyway. The plugin header itself is on the energy and plugin page.
 
-## D3.9 Exchanges between groups
+## D3.10 Exchanges between groups
 
 **The decision:** when replicas in different groups exchange, what travels,
 and on which communicator?
@@ -1444,7 +1840,7 @@ them. Option A remains for groups whose layouts suit only their own
 Hamiltonian, for example a QM/MM Hamiltonian that needs a QM task, which a
 group without one cannot take over.
 
-## D3.10 Sums over ranks, and reproducibility
+## D3.11 Sums over ranks, and reproducibility
 
 **The decision:** when ranks add up partial results (forces, energies, the
 virial), in what order, and with what number type?
@@ -1610,24 +2006,27 @@ one changes the suggestions that depend on it.
   rank are not part of the first design. Every section works with MPI
   communicators: [D3.1](#d31-dividing-the-ranks-into-groups) to
   [D3.3](#d33-tasks-that-share-ranks) build them, and
-  [D3.8](#d38-handing-a-tasks-communicator-to-a-force-provider) hands them
+  [D3.9](#d39-handing-a-tasks-communicator-to-a-force-provider) hands them
   to plugins.
 - **Bit-for-bit reproducibility only for a reference build** (for example
   CPU double precision, or fixed point); fast builds may differ within
   stated tolerances (operator, 2026-11-30; also among
   [page 1's starting assumptions](01-scope-and-roadmap.md#starting-assumptions-for-discussion)).
-  [D3.10](#d310-sums-over-ranks-and-reproducibility) depends on it, and so
+  [D3.11](#d311-sums-over-ranks-and-reproducibility) depends on it, and so
   does D3.5's deterministic sort.
 - **The topology is read once and QM and ML regions are fixed at setup**
   ([page 2's starting assumptions](02-data-structures.md#starting-assumptions-for-discussion)).
   [D3.4](#d34-what-each-rank-receives) depends on it: the input objects are
-  sent once, at setup. So do the labels of
-  [D3.9](#d39-exchanges-between-groups): a group can switch to another
+  sent once, at setup. So does
+  [D3.8](#d38-what-the-qm-ml-and-other-plugin-force-providers-receive): a
+  QM region's or a molecule's list of atoms is made once, at setup. So do
+  the labels of
+  [D3.10](#d310-exchanges-between-groups): a group can switch to another
   Hamiltonian because every Hamiltonian is built at setup and never changes.
 
 ## Tentative design
 
-The suggested choices of D3.1–D3.10, added up. The design is this
+The suggested choices of D3.1–D3.11, added up. The design is this
 combination of options; a different option in any row changes the parts of
 the listing that cite its section.
 
@@ -1639,36 +2038,41 @@ the listing that cite its section.
 | [D3.4](#d34-what-each-rank-receives) | What each rank receives | B: rank 0 reads; each group receives what its systems use |
 | [D3.5](#d35-dividing-one-systems-mm-work-among-the-ranks-of-its-task) | Dividing one system's MM work | B: replicated data; each rank computes the MM work of its region in page 2's `MmWorkspace` |
 | [D3.6](#d36-domain-decomposition-in-outline) | Domain decomposition, in outline | an outline, no options: the decisions it will need, with leanings |
-| [D3.7](#d37-work-shared-by-an-mm--qmmm-pair) | Work shared by an MM → QM/MM pair | A: one system on one group; U₀ and U₁ from one pass |
-| [D3.8](#d38-handing-a-tasks-communicator-to-a-force-provider) | Handing a task's communicator to a force provider | D: A or B, declared by the plugin, with A (the Fortran handle) as the normal case |
-| [D3.9](#d39-exchanges-between-groups) | Exchanges between groups | B: the labels travel; A only where B is impossible |
-| [D3.10](#d310-sums-over-ranks-and-reproducibility) | Sums over ranks, and reproducibility | B: sums in a fixed order for phase 1; C (fixed point) in view for the GPU backends |
+| [D3.7](#d37-work-shared-by-an-mm--qmmm-pair) | Work shared by an MM → QM/MM pair | A: one system on one group; U₀ and U₁ from one pass (C, the same layout, if D2.5 takes option D) |
+| [D3.8](#d38-what-the-qm-ml-and-other-plugin-force-providers-receive) | What the QM, ML and other plugin force providers receive | B: a request per fragment, built by the engine from the atoms every rank holds (C later, as a capability, for ML potentials over most of the system) |
+| [D3.9](#d39-handing-a-tasks-communicator-to-a-force-provider) | Handing a task's communicator to a force provider | D: A or B, declared by the plugin, with A (the Fortran handle) as the normal case |
+| [D3.10](#d310-exchanges-between-groups) | Exchanges between groups | B: the labels travel; A only where B is impossible |
+| [D3.11](#d311-sums-over-ranks-and-reproducibility) | Sums over ranks, and reproducibility | B: sums in a fixed order for phase 1; C (fixed point) in view for the GPU backends |
 
 For example, option A in D3.2 would remove `TaskPlan` and the task
 communicators below: every force provider would run on all of its group's
-ranks. Option A in D3.9 would make exchanges carry states:
+ranks. Option A in D3.10 would make exchanges carry states:
 `GroupPlan::extra_hamiltonians` and `ExchangeLabel` would go, and every
-accepted swap would rebuild the neighbor list and the MM workspace.
+accepted swap would rebuild the neighbor list and the MM workspace. Option A
+in D3.8 would remove `PluginRequest`: each plugin would receive the whole
+coordinate array and pick out its own atoms and embedding charges.
 
 This is the design the later pages adopt; when one of them needs a change
 here, it changes this section too. It is proposed code: members, types and
 ownership are meant; function bodies are left out except where they state a
 rule. It completes page 2's `Group` and `Run`, and uses page 2's types
-(`System`, `State`, `AtomArrays`, `Evaluation`, `MmWorkspace`, `LocalTerms`,
-`MmParameters`, `ForceProviderUse`, `Packer`, `broadcast`) as defined there.
+(`AtomId`, `System`, `State`, `AtomArrays`, `Evaluation`, `MmWorkspace`,
+`LocalTerms`, `MmParameters`, `Hamiltonian`, `ForceProviderUse`, `Packer`,
+`broadcast`) as defined there.
 
 ```mermaid
 flowchart TB
     W["the job (MPI_COMM_WORLD)"] -->|"split by group (D3.1)"| G["this rank's group:<br/>Communicator, systems"]
-    W -->|"rank 0 of each group (D3.9)"| L["leaders: Communicator"]
+    W -->|"rank 0 of each group (D3.10)"| L["leaders: Communicator"]
     G -->|"one split per task (D3.2, D3.3)"| T["tasks: one Communicator each,<br/>null where this rank is not a member"]
-    T --> MM["task 'mm': every atom on every rank;<br/>MmWorkspace per region (D3.5);<br/>sum_over_ranks (D3.10)"]
-    T --> QM["task 'qm' (or the same task as 'mm'):<br/>the plugin gets the communicator as a<br/>Fortran handle, or runs as a worker (D3.8)"]
+    T --> MM["task 'mm': every atom on every rank;<br/>MmWorkspace per region (D3.5);<br/>sum_over_ranks (D3.11)"]
+    T --> QM["task 'qm' (or the same task as 'mm'):<br/>the plugin gets the communicator as a<br/>Fortran handle, or runs as a worker (D3.9)"]
+    MM -.->|"every atom on every rank:<br/>a request per fragment (D3.8)"| QM
     R0["rank 0 reads the inputs"] -->|"plan: everyone;<br/>objects: per group (D3.4)"| G
-    L -.->|"labels (D3.9)"| G
+    L -.->|"labels (D3.10)"| G
 ```
 
-### The plan: plain data, read by rank 0 and sent to every rank first (D3.1–D3.4, D3.9)
+### The plan: plain data, read by rank 0 and sent to every rank first (D3.1–D3.4, D3.10)
 
 ```cpp
 struct TaskPlan {
@@ -1684,7 +2088,7 @@ struct GroupPlan {
     std::vector<TaskPlan> tasks;                    // input order = the order shared ranks run them (D3.3);
                                                     // one task over all ranks when the input names none
     std::vector<std::uint32_t> systems;             // indices into RunPlan::systems (D2.10)
-    std::vector<std::uint32_t> extra_hamiltonians;  // what its exchanges may bring (D3.4, D3.9)
+    std::vector<std::uint32_t> extra_hamiltonians;  // what its exchanges may bring (D3.4, D3.10)
     template <class F> void visit_members(F&& f) { f(name); f(size); f(tasks); f(systems); f(extra_hamiltonians); }
 };
 
@@ -1696,12 +2100,12 @@ struct SystemPlan {
 struct RunPlan {
     std::vector<GroupPlan>  groups;                 // D3.1
     std::vector<SystemPlan> systems;                // D3.4
-    ExchangePlan            exchanges;              // which groups exchange, and how often: the ensembles page (D3.9)
+    ExchangePlan            exchanges;              // which groups exchange, and how often: the ensembles page (D3.10)
     template <class F> void visit_members(F&& f) { f(groups); f(systems); f(exchanges); }
 };
 ```
 
-### Communicators (D3.1–D3.3, D3.9)
+### Communicators (D3.1–D3.3, D3.10)
 
 ```cpp
 class Communicator {                                // owns one MPI communicator; move-only (RAII) (D3.1)
@@ -1711,7 +2115,7 @@ public:
     Communicator split(int color, int key) const;   // MPI_UNDEFINED gives a null communicator (D3.2, D3.3)
     int      rank() const;
     int      size() const;
-    bool     is_null() const;                       // this rank is not a member (D3.3, D3.9)
+    bool     is_null() const;                       // this rank is not a member (D3.3, D3.10)
     MPI_Comm handle() const;                        // for MPI calls only: the C interface
     Communicator(Communicator&&) noexcept;
     Communicator& operator=(Communicator&&) noexcept;   // frees what it held before
@@ -1724,7 +2128,7 @@ private:
 };
 ```
 
-### Groups and the run: page 2's structures, completed (D3.1–D3.5, D3.9)
+### Groups and the run: page 2's structures, completed (D3.1–D3.5, D3.10)
 
 ```cpp
 struct Group {                                      // page 2 (D2.10), completed here
@@ -1741,7 +2145,7 @@ struct Run {                                        // page 2's Run, as each ran
     std::vector<std::shared_ptr<const Topology>>    topologies;    // only those this rank's group uses;
     std::vector<std::shared_ptr<const Hamiltonian>> hamiltonians;  // null elsewhere (D3.4)
     Group        group;                             // a rank belongs to exactly one group (D3.1)
-    Communicator leaders;                           // rank 0 of every group; null elsewhere (D3.9)
+    Communicator leaders;                           // rank 0 of every group; null elsewhere (D3.10)
 };
 
 const Communicator& task_comm(const Group& g, const GroupPlan& gp, const ForceProviderUse& u);
@@ -1780,7 +2184,7 @@ int main(int argc, char** argv) {
 }
 ```
 
-### Dividing the MM work and summing over ranks (D3.5, D3.6, D3.10)
+### Dividing the MM work and summing over ranks (D3.5, D3.6, D3.11)
 
 ```cpp
 void mm_forces(MmWorkspace& ws, const State& s, const Communicator& task, Evaluation& eval);
@@ -1797,19 +2201,41 @@ void rebuild_local_terms(const MmParameters& mm, const AtomArrays& atoms, const 
 
 void   sum_over_ranks(std::span<double> v, const Communicator& c);   // fixed order, the same bits on every rank
 double sum_over_ranks(double x, const Communicator& c);              // gather, then add in rank order
-    // every sum over ranks goes through these two (D3.10); fixed point can replace them later
+    // every sum over ranks goes through these two (D3.11); fixed point can replace them later
 ```
 
-### Plugins and exchanges (D3.4, D3.8, D3.9)
+### Plugins and exchanges (D3.4, D3.8–D3.10)
 
 ```cpp
-enum class MpiMode : std::uint8_t {                 // declared by the plugin (D3.8)
+struct PluginRequest {                              // one per fragment and evaluation; engine-owned (D3.8)
+    std::vector<AtomId> atoms;                      // a QM region, whole molecules, or a neighborhood:
+                                                    // global ids, fixed at setup or rebuilt with the neighbor list
+    std::vector<double> xyz;                        // interleaved, made whole across the box; then the link atoms
+    std::vector<AtomId> embed;                      // MM atoms near the region (page 6); empty without embedding
+    std::vector<double> embed_xyz, embed_charge;    // interleaved; one charge each, virtual sites included
+};
+struct PluginResult {
+    double energy = 0.0;
+    std::vector<double> force, embed_force;         // the request's layouts
+};
+
+void fill_request(PluginRequest& r, const ForceProviderUse& u, const Hamiltonian& h, const State& s);
+    // u.particles: the atoms; h.couplings: the link atoms and which charges embed (page 2).
+    // D3.8, every step on every rank of the plugin's task: copies by global id, no messages,
+    // because every rank holds every atom (D2.13); the long-range embedding potential is
+    // summed over the MM task first (D3.11). The MmWorkspace is never handed to a plugin.
+void add_result(const PluginResult& res, const PluginRequest& r, double weight, Evaluation& eval);
+    // += into the full-size force array by global id; link-atom forces to their QM and MM atoms.
+    // The result must count once in the sum over ranks (D3.11): added on one rank of the task,
+    // or in parts that add up, as sander does (D3.8); which one is the plugin page's question.
+
+enum class MpiMode : std::uint8_t {                 // declared by the plugin (D3.9)
     Serial,                                         // its task must have one rank
     EngineMpi,                                      // takes the task's communicator as a Fortran handle (option A)
     Worker                                          // its own MPI: a separate job, shared memory (option B)
 };
 
-struct ExchangeLabel {                              // what travels between groups (D3.9)
+struct ExchangeLabel {                              // what travels between groups (D3.10)
     std::vector<double> control;                    // λ values (D2.4)
     double        temperature = 300.0;              // K
     std::uint32_t hamiltonian = 0;                  // index into Run::hamiltonians (D3.4)
@@ -1818,7 +2244,7 @@ struct ExchangeLabel {                              // what travels between grou
 };
 
 void swap_labels(Run& run, std::size_t partner_group, ExchangeLabel& label);
-    // D3.9: leaders swap on run.leaders, then broadcast inside the group;
+    // D3.10: leaders swap on run.leaders, then broadcast inside the group;
     // when and whether: the ensembles page
 ```
 
@@ -1831,12 +2257,12 @@ uses:
 |----------|------|
 | Plain MM | one group, one task over all its ranks; every atom on every rank, one region per rank in the `MmWorkspace` (D3.5); domain decomposition later (D3.6) |
 | Several systems per rank | `Group::systems`, stepped in turn on all the group's ranks |
-| Alchemical change of atoms (TI, FEP, MBAR) | one group per λ window, or several windows in one group; λ exchange as labels (D3.9) |
+| Alchemical change of atoms (TI, FEP, MBAR) | one group per λ window, or several windows in one group; λ exchange as labels (D3.10) |
 | Parameter-interpolated TI (PITI) | the parameter view is derived on each rank from the broadcast path ([D2.12](02-data-structures.md#d212-broadcasting-with-mpi)); nothing new here |
 | Replica exchange, nonequilibrium switching | `Run::leaders`; `ExchangeLabel`; swaps inside a group in memory |
-| QM/MM | the QM plugin on the group's one task, sharing its ranks and communicator with the MM force provider, or a `TaskPlan` "qm" over all or part of the ranks (D3.2, D3.3); the plugin's communicator by its `MpiMode` (D3.8) |
+| QM/MM | the QM plugin on the group's one task, sharing its ranks and communicator with the MM force provider, or a `TaskPlan` "qm" over all or part of the ranks (D3.2, D3.3); a `PluginRequest` with its atoms and embedding charges (D3.8); the plugin's communicator by its `MpiMode` (D3.9) |
 | MM → QM/MM | one group, with tasks "mm" and "qm" or one task for both; U₀ and U₁ from one pass (D3.7) |
-| ML/MM, pure ML | as QM/MM, with an ML plugin (a `TaskPlan` "ml" when it needs other ranks); `MpiMode::Worker` when its MPI or libraries differ |
+| ML/MM, pure ML | as QM/MM, with an ML plugin (a `TaskPlan` "ml" when it needs other ranks); its request holds whole molecules or a neighborhood (D3.8); `MpiMode::Worker` when its MPI or libraries differ |
 | Several QM regions, ONIOM | one QM plugin per region, each on a task; overlapping tasks run in input order (D3.3) |
 
 ### What the later pages fill in
@@ -1845,18 +2271,22 @@ uses:
   syntax for groups, tasks and virtual ranks; where each system's starting
   state comes from; what the groupfile converter writes (D3.3).
 - **The energy and plugin page ([page 5](05-plugins-mpi-and-library-versions.md)):**
-  the plugin header, the capability report that declares `MpiMode`, and what
-  crosses between the MM and QM tasks each step.
+  the plugin header, the capability report that declares `MpiMode` and what
+  a plugin's request must hold (its atoms, its reach, embedding charges), the
+  request's C form (D3.8), and what crosses between the MM and QM tasks each
+  step.
 - **The neighbor-list page ([page 6](06-neighbor-lists.md)):** the pair list
   in the workspace's slots, with image shifts, and how the regions of D3.5
-  are balanced by their pair counts.
+  are balanced by their pair counts; the embedding list and the
+  neighborhoods that fill a plugin's request (D3.8).
 - **The PME page ([page 7](07-pme-long-range.md)):** the reciprocal part
   across ranks: the distributed grid and FFT.
 - **The integrators page ([page 8](08-integrators-constraints-extra-points.md)):**
   constraints whose atoms sit on two ranks, once domain decomposition is
   built.
 - **The QM and ML regions page ([page 9](09-qm-ml-regions.md)):** the step
-  schedule of the QM tasks.
+  schedule of the QM tasks; how each long-range route fills the request
+  (D3.8).
 - **The ensembles page ([page 10](10-thermostats-barostats-ensembles.md)):**
   `ExchangePlan`, when exchanges happen, how they are accepted, and how the
   output follows the replicas.
@@ -1866,18 +2296,24 @@ uses:
 - [Page 1](01-scope-and-roadmap.md): the use-case table's "Parallel" column
   is answered by the tentative design above; the acceptance test's item 3
   ([D1.2](01-scope-and-roadmap.md#d12-the-first-milestones-acceptance-test))
-  is met by [D3.5](#d35-dividing-one-systems-mm-work-among-the-ranks-of-its-task) and [D3.10](#d310-sums-over-ranks-and-reproducibility).
+  is met by [D3.5](#d35-dividing-one-systems-mm-work-among-the-ranks-of-its-task) and [D3.11](#d311-sums-over-ranks-and-reproducibility).
 - [Page 2](02-data-structures.md): its `Run` holds only the objects this
   rank's group uses, and one `Group` ([D3.4](#d34-what-each-rank-receives)); its `Group` gains the
   communicators listed above; `ForceProviderUse::task` is resolved by
   `task_comm`; its `MmWorkspace` is what each rank of the MM task fills in
   phase 1 (D3.5). Page 2's tentative design matches.
 - [Page 5](05-plugins-mpi-and-library-versions.md): its sections 3, 7 and 8
-  are now [D3.4](#d34-what-each-rank-receives), [D3.3](#d33-tasks-that-share-ranks) and [D3.8](#d38-handing-a-tasks-communicator-to-a-force-provider) of this page, and will be removed from page 5
-  when it is rewritten.
+  are now [D3.4](#d34-what-each-rank-receives), [D3.3](#d33-tasks-that-share-ranks) and [D3.9](#d39-handing-a-tasks-communicator-to-a-force-provider) of this page, and will be removed from page 5
+  when it is rewritten. Its section 4 (a step with a QM task) asks part of
+  [D3.8](#d38-what-the-qm-ml-and-other-plugin-force-providers-receive)'s
+  question, for a QM task with ranks of its own, and suggests the same
+  request; the two are to be brought together when page 5 is rewritten.
 - [Old page 4](earlier/old-04-input-file-format.md): its sections 7 and 8 are
   now [D3.1](#d31-dividing-the-ranks-into-groups) and [D3.2](#d32-dividing-a-groups-ranks-among-tasks) of this page.
 - [Page 6, neighbor lists](06-neighbor-lists.md): the CPU MM kernels' pair
-  list is built in the workspace's slots, one region per rank.
+  list is built in the workspace's slots, one region per rank; the embedding
+  list and neighborhoods of plugin requests (D3.8) use global ids.
+- [Page 9, QM and ML regions](09-qm-ml-regions.md): QM and ML regions reach
+  their plugins as requests (D3.8), not as pieces of the ranks' regions.
 - [Page 7, PME](07-pme-long-range.md): the reciprocal part needs its own
   division among the ranks, then a distributed FFT.

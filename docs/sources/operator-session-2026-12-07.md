@@ -32,3 +32,7 @@ Then, naming the passage meant:
 Then, on what the compiled subsystem is for:
 
 > amberplan: I would have thought that the compiled local subsystem would only be used for the MM and nonbondlist kernels, whereas the QM/MM, ML, and other plugins would likely need some other data structure to pass through the plugin interface, because the external calculations likely can't be separated by the domain decomposition "ownership" rules. I don't know what the proper way to do that is, but that's part of what page 3 is supposed to be discussing (the parallelization and how that affects the design).
+
+## On D3.7, work shared by an MM → QM/MM pair (page 3)
+
+> amberplan: D3.7 This section is weird. I would have a 3rd option: compute the MM energy with the MM communicator. That gives us U0. Then subtract the terms that the QM expects to be removed, then that gives us the MM self-energy that the QM/MM is expecting, then the QM calculation needs to calculate the QM self-energy and the interaction with the MM environment. How does this fit into the plan? This might conflict with your previous design layout of topology, hamiltonian, and state.
