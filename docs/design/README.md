@@ -11,7 +11,11 @@ people. Every page follows the same pattern:
 - **a suggested choice** after each decision, with the reasons, for the committee
   to discuss.
 
-Nothing on the pages is decided. Each rewritten page lists its starting assumptions (for discussion) after its options, and its tentative design names the option suggested for each question (page 2 has this form; the other pages get it when they are rewritten). The code samples are
+Nothing on the pages is decided. **Pages 1–3 are the discussion pages;
+pages 4–10 are incomplete draft placeholders, not ready for discussion.**
+Each question on a rewritten page has a label DX.Y (D2.5 is page 2, section
+5). Each rewritten page lists its starting assumptions (for discussion) after its options, and its tentative design names the option suggested for each question (pages 1 and 2 have this form; page 3 is being rewritten into it, and the
+other pages get it when they are rewritten). The code samples are
 illustrations, simplified to show one idea, not proposed code, except each
 page's tentative design at the bottom.
 
@@ -48,16 +52,16 @@ flowchart LR
 
 | # | Issue | Status |
 |---|-------|--------|
-| 1 | [Scope, scale and the roadmap](01-scope-and-roadmap.md) | rewritten (new format); development order added, 2026-12-02; map of the pages and use cases added, 2026-12-05 |
+| 1 | [Scope, scale and the roadmap](01-scope-and-roadmap.md) | rewritten (new format); development order added, 2026-12-02; map of the pages and use cases added, 2026-12-05; current page form with D1.x labels, FFT and barostat questions moved to pages 7 and 10, 2026-12-07 |
 | 2 | [Data structures: topology, Hamiltonian and state](02-data-structures.md) | first version 2026-12-02; reorganized for development step 1 with old page 4's data parts, parameter builders and annotations, and a tentative design, 2026-12-05 (draft) |
 | 3 | [Parallelization: groups, tasks and the division of work](03-parallelization.md) | draft, 2026-12-05, written for development step 1 from the [outline](drafts/03-parallelization-outline.md) |
-| 4 | [Files, the existing tools, and Python](04-files-input-python.md) | rewritten (new format), 2026-12-02, as page 3; moved here 2026-12-05, to become "Reading the inputs" |
-| 5 | [Plugins: the interface, MPI, and library versions](05-plugins-mpi-and-library-versions.md) | merged from pages 2, 5 and 6, 2026-12-02; its MPI sections (3, 7, 8) are now on page 3 |
-| 6 | [Neighbor lists between the engine and plugins](06-neighbor-lists.md) | rewritten (new format), 2026-12-02; small-box section moved here from page 1, 2026-12-05 |
-| 7 | [PME and long-range electrostatics](07-pme-long-range.md) | placeholder, 2026-12-05: where its material is now |
-| 8 | [Integrators, constraints and extra points](08-integrators-constraints-extra-points.md) | placeholder, 2026-12-05: where its material is now |
-| 9 | [QM and ML regions: coupling, several regions, and long-range electrostatics](09-qm-ml-regions.md) | merged from pages 4, 7 and 8, 2026-12-02, as page 7; moved here 2026-12-05 |
-| 10 | [Thermostats, barostats and ensembles](10-thermostats-barostats-ensembles.md) | placeholder, 2026-12-05: where its material is now |
+| 4 | [Files, the existing tools, and Python](04-files-input-python.md) | **incomplete placeholder, not ready for discussion** (2026-12-07); rewritten (new format), 2026-12-02, as page 3; moved here 2026-12-05, to become "Reading the inputs" |
+| 5 | [Plugins: the interface, MPI, and library versions](05-plugins-mpi-and-library-versions.md) | **incomplete placeholder, not ready for discussion** (2026-12-07); merged from pages 2, 5 and 6, 2026-12-02; its MPI sections (3, 7, 8) are now on page 3 |
+| 6 | [Neighbor lists between the engine and plugins](06-neighbor-lists.md) | **incomplete placeholder, not ready for discussion** (2026-12-07); rewritten (new format), 2026-12-02; small-box section moved here from page 1, 2026-12-05 |
+| 7 | [PME and long-range electrostatics](07-pme-long-range.md) | **incomplete placeholder, not ready for discussion** (2026-12-07); placeholder, 2026-12-05: where its material is now |
+| 8 | [Integrators, constraints and extra points](08-integrators-constraints-extra-points.md) | **incomplete placeholder, not ready for discussion** (2026-12-07); placeholder, 2026-12-05: where its material is now |
+| 9 | [QM and ML regions: coupling, several regions, and long-range electrostatics](09-qm-ml-regions.md) | **incomplete placeholder, not ready for discussion** (2026-12-07); merged from pages 4, 7 and 8, 2026-12-02, as page 7; moved here 2026-12-05 |
+| 10 | [Thermostats, barostats and ensembles](10-thermostats-barostats-ensembles.md) | **incomplete placeholder, not ready for discussion** (2026-12-07); placeholder, 2026-12-05: where its material is now |
 
 Pages 4, 5, 6 and 9 are not yet rewritten for the new order; page numbers in
 their text are the old ones (each says so at the top). Old page 4 (multiple

@@ -1,43 +1,48 @@
 # 1. Scope, scale and the roadmap
 
-> **Draft (2026-12-02), new page format; the map of the pages (section 3) added and the small-box question moved to page 6, 2026-12-05.**
-> **Decided (operator, 2026-11-30):**
-> - The first users are Amber developers, running pure MM, QM/MM,
->   ML/MM and pure-ML simulations.
-> - The target is multi-node domain decomposition (MPI across nodes).
->   The CPU implementation comes first, with data structures designed so that
->   several GPUs or nodes can be added later.
-> - Initially just CPU; later, code versions for the various CUDA/HIP
->   precision standards.
-> - A CPU implementation of each step first. Only then optimize with
->   GPUs, keeping the eventual GPU implementation in mind when designing the
->   CPU code.
+> **Draft (2026-12-02); map of the pages added 2026-12-05; brought into the
+> current page form 2026-12-07,** when the FFT question moved to
+> [page 7](07-pme-long-range.md) and the barostat question to
+> [page 10](10-thermostats-barostats-ensembles.md).
+>
+> **Discussion material, not decisions.** The suggested choices below are
+> proposals for the planners to discuss; none is approved. The
+> [starting assumptions](#starting-assumptions-for-discussion) they rest on
+> are listed after the sections, and the
+> [tentative design](#tentative-design) names the option suggested for each
+> question. D1.2 compares its question with Amber's own test suite (checked
+> in the Amber source); GROMACS and LAMMPS are not compared yet.
 
-1. [The phase order](#1-the-phase-order)
-2. [The first milestone's acceptance test](#2-the-first-milestones-acceptance-test)
-3. [The development order inside the first phases](#3-the-development-order-inside-the-first-phases)
-4. [An FFT library for PME](#4-an-fft-library-for-pme)
-5. [Barostats: Monte Carlo only, or also the virial-based ones](#5-barostats-monte-carlo-only-or-also-the-virial-based-ones)
+1. [D1.1 The phase order](#d11-the-phase-order)
+2. [D1.2 The first milestone's acceptance test](#d12-the-first-milestones-acceptance-test)
+3. [D1.3 The development order inside the first phases](#d13-the-development-order-inside-the-first-phases)
+   (a map, no options)
 
-Each decision ends with a **suggested choice** for discussion.
+Then the [starting assumptions](#starting-assumptions-for-discussion) the
+suggestions rest on, and the [tentative design](#tentative-design).
 
-**C++ words used on this page,** each defined on the
-[C++ words page](CPP_WORDS.md): [base class](CPP_WORDS.md#base-class), [const](CPP_WORDS.md#const),
-[container](CPP_WORDS.md#container), [owning pointer](CPP_WORDS.md#owning-pointer),
-[reference](CPP_WORDS.md#reference), [span](CPP_WORDS.md#span),
-[virtual function](CPP_WORDS.md#virtual-function).
+Each question has a label D<page>.<number>: D1.2 is the second question on
+page 1. Each option has **Benefits**, **Limitations** and **Performance**
+lists, and each question ends with a **suggested choice** for discussion.
+The other pages show code samples in modern C++; this page has none,
+because its options are orders of work, not structures.
+
+**C++ words used on this page:** none (this page has no code).
 
 ## Introduction
 
-The decisions fix the direction: CPU first, every phase, then GPUs; MPI
+**Adopted from earlier pages:** none; this is the first page.
+
+The [starting assumptions](#starting-assumptions-for-discussion) set the
+direction: CPU first, every phase, then GPUs; MPI
 across nodes as the scale target; developers as the first users, with all
 four kinds of simulation in view. The other pages add one constraint on the
 order. Some features must be in the core from the first phase, because adding
 them later would mean rewriting every kernel:
 - **λ-weighted force providers and term masks**
-  ([page 2](02-data-structures.md), sections 4–6);
-- **several systems per rank** (page 2, section 10);
-- **two evaluation slots** (page 2, section 11).
+  ([page 2](02-data-structures.md), D2.4–D2.6);
+- **several systems per rank** (D2.10);
+- **two evaluation slots** (D2.11).
 
 This page proposes a phase order that respects that constraint.
 
@@ -52,7 +57,7 @@ flowchart LR
     P1 --> P2 --> P3 --> P4 --> P5 --> P6
 ```
 
-## 1. The phase order
+## D1.1 The phase order
 
 ### Option A: the original order (MM, one QM region, one ML region, composites), GPU first
 
@@ -60,7 +65,8 @@ flowchart LR
 - Each phase proves one part of the architecture.
 
 **Limitations**
-- Starts on the GPU, against the decision to build the CPU version first.
+- Starts on the GPU, against the starting assumption that the CPU version
+  comes first.
 - Puts multi-system runs and weights last, although the kernels need them
   from the start.
 
@@ -80,7 +86,7 @@ flowchart LR
 | 6. GPU backends | the backend interface, SPFP/DPFP, the CPU as reference | — |
 
 **Benefits**
-- Follows the decisions: CPU first, GPU later.
+- Follows the starting assumptions: CPU first, GPU later.
 - Weights, term masks and several systems per rank are in the kernels from
   the first phase, so nothing is retrofitted.
 - Every later phase adds force providers or backends to a core that already has the
@@ -94,15 +100,31 @@ flowchart LR
 - The CPU reference exists before any GPU work, so every GPU kernel is tested
   against it.
 - Designing the CPU kernels with GPU layouts in mind (interleaved state,
-  per-term records, fixed-point-ready accumulation) follows the decision to
-  keep the GPU implementation in view.
+  per-term records, fixed-point-ready accumulation) follows the starting
+  assumption that the GPU implementation is kept in view.
+
+### How other MD packages do it
+
+The order in which GROMACS, LAMMPS and pmemd were built is not described in
+their documentation, so the phase order itself is not compared. One checked
+fact bears on option B: Amber still keeps the CPU pmemd beside the GPU
+pmemd.cuda, and its test suite keeps a CPU result next to the GPU results for
+the same input (in `test/cuda/dhfr` of the Amber source: `mdout.dhfr.CPU`,
+`mdout.dhfr.GPU_SPFP` and `mdout.dhfr.GPU_DPFP`). Option B keeps the same
+pairing from the start: the CPU code exists first and stays as the reference
+the GPU code is tested against.
 
 ### Suggested choice: option B
 
-**Why:** it is the decided CPU-first order. It also puts the features every
-kernel depends on into phase 1, where they cost the least.
+**Why:** it is the CPU-first order of the starting assumptions. It also puts
+the features every kernel depends on into phase 1, where they cost the
+least.
 
-## 2. The first milestone's acceptance test
+## D1.2 The first milestone's acceptance test
+
+The question: what must the first CPU phase pass before it counts as done?
+The section suggests one test with four parts; there are no competing
+options yet.
 
 **Suggested acceptance test for phase 1:**
 1. **Energies and forces** match sander's (double precision, the same
@@ -120,14 +142,41 @@ kernel depends on into phase 1, where they cost the least.
 **Why:**
 - **Item 1** uses sander as the existing CPU reference.
 - **Item 2** catches force errors that per-term comparisons can miss.
-- **Item 3** checks the decided reproducibility.
+- **Item 3** checks the reproducibility of the
+  [starting assumptions](#starting-assumptions-for-discussion): bit-identical
+  results for a reference build only (see also
+  [page 3, sums over ranks](03-parallelization.md#10-sums-over-ranks-and-reproducibility)).
 - **Item 4** proves the main structural change from sander and pmemd: no more
   one system per process.
 
 Speed is measured against pmemd's CPU version but is not part of the
 acceptance test for the first CPU phase.
 
-## 3. The development order inside the first phases
+### How other MD packages do it
+
+- **Amber** (checked in the Amber source, `test/`): each test directory runs
+  sander or pmemd on a short, fixed input and compares the output file with
+  a saved copy. For example, `test/dhfr/Run.dhfr` runs 20 steps of NVE
+  dynamics with PME and compares `mdout.dhfr` with `mdout.dhfr.save`. The
+  comparison is done by the `dacdif` script, which ignores differences
+  below a relative error (`-r 1.0e-7`) or after truncating digits. The
+  pmemd.cuda tests (`test/cuda/`) keep one saved output per precision model
+  and compare with a relative error of 1e-7 for DPFP and 5e-3 for SPFP
+  (`test/cuda/dhfr/Run.dhfr`). Their saved GPU outputs were made on one GPU,
+  compiler and CUDA version, which `test/cuda/00TEST-CONDITIONS` records.
+- **GROMACS and LAMMPS:** not compared yet.
+
+The contrast: Amber's tests are regression tests, each program checked
+against its own earlier output. Item 1 instead checks a new program against
+another one, sander. Once the new code passes item 1, its own saved outputs
+can become regression tests of the same kind, and Amber's per-precision
+tolerances (1e-7 and 5e-3) are a checked starting point for the stated
+tolerances.
+
+## D1.3 The development order inside the first phases
+
+No options: this section records the development order and maps the pages
+onto it.
 
 The phase table above says what each phase proves. The operator's
 development order (2026-12-02) says in which steps the code gets written:
@@ -167,14 +216,14 @@ How the steps map onto the phases:
   weights and term masks, several systems per rank, two evaluation slots)
   enter the data structures, so the later steps do not retrofit them.
 
-Steps 5 and 9 each carry an open question; sections 4 and 5 below discuss
-them until their pages are written. The open question of step 4 (a box
-smaller than the cutoff allows) has moved to
-[page 6](06-neighbor-lists.md), section 4.
+Steps 4, 5 and 9 each carry an open question, discussed on its own page: a
+box smaller than the cutoff allows on [page 6](06-neighbor-lists.md)
+(section 4), the FFT library on [page 7](07-pme-long-range.md), and the
+barostats on [page 10](10-thermostats-barostats-ensembles.md).
 
 ### How the design pages follow these steps
 
-The design pages follow the development order (being reorganized, 2026-12-05).
+The design pages follow the development order.
 Each page covers what one or two steps need, so a page relies only on the
 pages before it:
 - **Each consideration is discussed once,** on the earliest page it affects.
@@ -195,10 +244,10 @@ pages before it:
 | [4. Reading the inputs](04-files-input-python.md) | 2 | parm7, rst7, the input file, groupfiles, the command line, Python | [old page 3](04-files-input-python.md) (now in the page 4 file); [old page 4](earlier/old-04-input-file-format.md), sections 5 and 9 |
 | [5. Energy, forces and the plugin interface](05-plugins-mpi-and-library-versions.md) | 3, 8 | force providers and how their energies and forces combine; the plugin interface | [old page 4](earlier/old-04-input-file-format.md), sections 2 and 4; [old page 7](09-qm-ml-regions.md), sections 1–3; page 5, sections 1–2, 4–6 and 9 |
 | [6. Periodicity and neighbor lists](06-neighbor-lists.md) | 4 | the neighbor list, image shifts, the lists plugins receive | page 6 (with the small-box question, moved there from this page) |
-| [7. PME and long-range electrostatics](07-pme-long-range.md) | 5 | PME, the FFT library, several charge sets, the long-range routes for QM | this page, section 4; [old page 7](09-qm-ml-regions.md), sections 9 and 12 |
+| [7. PME and long-range electrostatics](07-pme-long-range.md) | 5 | PME, the FFT library, several charge sets, the long-range routes for QM | page 7 (the FFT library, moved there from this page, 2026-12-07); [old page 7](09-qm-ml-regions.md), sections 9 and 12 |
 | [8. Integrators, constraints and extra points](08-integrators-constraints-extra-points.md) | 6, 7 | time integrators, SHAKE and SETTLE, virtual sites | [old page 4](earlier/old-04-input-file-format.md), section 3 (virtual sites, constraints); mostly new |
 | [9. QM and ML regions](09-qm-ml-regions.md) | 8 | coupling, link atoms, several regions, the step schedule | [old page 7](09-qm-ml-regions.md) (now in the page 9 file), sections 4–8 and 10–11 |
-| [10. Thermostats, barostats and ensembles](10-thermostats-barostats-ensembles.md) | 9 | thermostats, barostats, replica exchange, protocols | this page, section 5; [old page 4](earlier/old-04-input-file-format.md) (protocols) |
+| [10. Thermostats, barostats and ensembles](10-thermostats-barostats-ensembles.md) | 9 | thermostats, barostats, replica exchange, protocols | page 10 (the barostats, moved there from this page, 2026-12-07); [old page 4](earlier/old-04-input-file-format.md) (protocols) |
 
 Until a page is rewritten, its material stays where it is now. The old pages
 3 and 7 have already moved to their new numbers, 4 and 9, and old page 4,
@@ -224,153 +273,69 @@ design one consideration touches. "—" means nothing beyond plain MM.
 | ML/MM, pure ML | the ML region as a named selection | an ML task | the model files | the ML plugin; library versions | the documented format, with shifts | — | — | ML regions | — |
 | Several QM regions, ONIOM | several region annotations, checked for conflicts | several QM tasks | the regions | weights that may be negative | — | composite Ewald | — | fixed-charge iteration; ONIOM | — |
 
-## 4. An FFT library for PME
+## Starting assumptions (for discussion)
 
-> **Waits for its page:** this question moves to
-> [page 7, PME and long-range electrostatics](07-pme-long-range.md) when that
-> page is written.
+What the suggestions above take as given. These points were settled earlier
+(operator, 2026-11-30, unless noted), but they are as open to discussion as
+the options.
 
-PME needs 3-D FFTs of the charge grid. Step 5 uses an external library for
-now; the permanent library must have a non-viral open license, so a GPL
-library can only be a temporary stand-in. Multi-node domain decomposition
-(the decided scale target) eventually needs a *distributed* 3-D FFT as well.
+- **The first users are Amber developers,** running pure MM, QM/MM, ML/MM
+  and pure-ML simulations. Used by D1.1 and D1.2, and by the use-case table
+  in D1.3.
+- **The scale target is multi-node domain decomposition** (MPI across
+  nodes). The CPU implementation comes first, with data structures designed
+  so that several GPUs or nodes can be added later. Used by D1.1 and by
+  [page 3](03-parallelization.md).
+- **Initially CPU only;** later, code versions for the various CUDA and HIP
+  precision standards. Used by D1.1 (phase 6).
+- **A CPU implementation of each step first,** and only then GPU
+  optimization, keeping the eventual GPU implementation in mind when the CPU
+  code is designed. Used by D1.1 and D1.3.
+- **Bit-for-bit reproducibility only for a reference build** (for example
+  CPU double precision, or fixed point); fast builds may differ within
+  stated tolerances. Used by D1.2, item 3.
+- **The development order** (operator, 2026-12-02), quoted in D1.3. Used by
+  D1.3 and by the order of the pages.
 
-All options sit behind one small interface (a [base class](CPP_WORDS.md#base-class),
-`Fft3d`), so the library can be swapped
-without touching PME:
+## Tentative design
 
-```cpp
-// The PME code sees only this; each library is one implementation.
-class Fft3d {
-public:
-    virtual ~Fft3d() = default;
-    virtual void forward(std::span<const double> real_grid,
-                         std::span<std::complex<double>> k_grid) = 0;
-    virtual void backward(std::span<const std::complex<double>> k_grid,
-                          std::span<double> real_grid) = 0;
-};
+The suggested choices of D1.1–D1.3, added up. The plan is this combination;
+a different choice in a row changes the parts that cite it.
 
-std::unique_ptr<Fft3d> make_fft(std::array<int, 3> grid, const FftOptions& opt);
+| Decision | Question | Suggested option |
+|---|---|---|
+| [D1.1](#d11-the-phase-order) | The phase order | B: CPU first, with the multi-system core in phase 1 |
+| [D1.2](#d12-the-first-milestones-acceptance-test) | The first milestone's acceptance test | the four-part test: energies and forces against sander, energy conservation in NVE, reproducibility, several systems per rank |
+| [D1.3](#d13-the-development-order-inside-the-first-phases) | The development order inside the first phases | a map, no options: the ten development steps, with pages 2–10 following them |
+
+For example, option A in D1.1 would move GPU work to the front and
+several systems per rank to the end, so item 4 of D1.2 would wait and the
+page order of D1.3 would change.
+
+```mermaid
+flowchart LR
+    S["Steps 1–7 and 9<br/>(D1.3)"] --> P1["Phase 1: MM core (CPU)<br/>(D1.1, option B)"]
+    P1 --> T{"Acceptance test<br/>(D1.2)"}
+    T --> C["Step 10:<br/>refactor checkpoint"]
+    S8["Step 8: DFTB2 plugin<br/>(proof of concept)"] --> C
+    C --> P2["Phases 2–6"]
 ```
 
-### Option A: FFTW now, replaced later
-
-**Benefits**
-- The best-known CPU FFT; fast, well tested, and what many MD codes have used.
-
-**Limitations**
-- GPL: it cannot stay in a permissively licensed code, so it must be
-  replaced, and every build that links it is GPL in the meantime.
-
-**Performance**
-- Among the fastest serial and threaded CPU FFTs.
-
-### Option B: a permissive library from the start (for example pocketfft or KissFFT, both BSD)
-
-**Benefits**
-- No replacement step: the temporary library can become the permanent one.
-- pocketfft is a header-only C++ library (the FFT behind NumPy and SciPy);
-  KissFFT is small C.
-
-**Limitations**
-- Serial (or simply threaded) only: the distributed FFT for domain
-  decomposition still has to come from elsewhere (option C or own code).
-
-**Performance**
-- Usually slower than FFTW, by a margin that matters little next to the
-  rest of a PME step at the grid sizes MD uses; to be measured.
-
-### Option C: a distributed FFT library (for example heFFTe, BSD)
-
-**Benefits**
-- Solves the multi-node case: it splits the 3-D FFT across MPI ranks and
-  calls a node-level backend (FFTW, MKL, cuFFT, rocFFT) underneath.
-
-**Limitations**
-- A large dependency for step 5, which only needs one node.
-- Its node-level backend brings its own license question back.
-
-**Performance**
-- Built for many nodes; overkill for a single node.
-
-### Option D: our own FFT
-
-**Benefits**
-- Full control: license, data layout, and the PME-specific shortcuts (real
-  input, the grid sizes PME chooses).
-
-**Limitations**
-- Writing and validating a fast FFT is a project of its own; not something
-  for step 5.
-
-**Performance**
-- Matching a mature library takes considerable tuning.
-
-### Suggested choice: option B behind the interface, then decide C or D for multi-node
-
-**Why:** a permissive library avoids a GPL interlude and may already be the
-permanent single-node answer. The interface keeps FFTW available as an
-optional speed reference if anyone wants it. The distributed FFT is only
-needed when domain decomposition arrives, and that is when to choose between
-a library (C) and own code (D). The license facts above should be confirmed
-before the choice is made.
-
-## 5. Barostats: Monte Carlo only, or also the virial-based ones
-
-> **Waits for its page:** this question moves to
-> [page 10, thermostats, barostats and ensembles](10-thermostats-barostats-ensembles.md)
-> when that page is written.
-
-Barostats differ in what they need from the force providers:
-- A **Monte Carlo barostat** proposes a volume change, rescales the
-  coordinates, evaluates the **energy** again, and accepts or rejects the
-  move. It needs no virial.
-- **Virial-based barostats** (Berendsen, and extended-system barostats)
-  need the **virial** (pressure tensor) every step, so every force provider must
-  report its contribution, including QM and ML plugins under periodic
-  boundary conditions.
-
-### Option A: the Monte Carlo barostat only
-
-**Benefits**
-- Force providers need only energies and forces; plugins that cannot report a
-  virial still work under constant pressure.
-- Simple, and correct for the NPT ensemble.
-
-**Limitations**
-- Each volume move needs an extra energy evaluation of every force provider; with
-  a QM plugin that is an extra QM calculation per attempt.
-- No continuous pressure control; volume changes come in accepted jumps.
-
-**Performance**
-- Cheap for MM (attempts every few steps); expensive with QM, unless
-  attempts are rare.
-
-### Option B: the virial-based barostats too
-
-**Benefits**
-- Smooth pressure control; the standard choice in many codes.
-
-**Limitations**
-- Every force provider must compute its virial: the MM kernels, PME, and each
-  plugin. Many QM codes do not provide a periodic stress tensor, so those
-  plugins could not run at constant pressure.
-- The virial must be accumulated (and reduced across ranks) every step.
-
-**Performance**
-- The virial costs extra work in every kernel, every step.
-
-### Suggested choice: option A first; the virial as an optional force provider capability
-
-**Why:** the Monte Carlo barostat works with every force provider from the first
-day. Plugins already report what they support
-([page 5](05-plugins-mpi-and-library-versions.md)); "can report a virial"
-can be one more capability, and a virial-based barostat added later only for
-runs whose force providers all have it.
+Page 1 settles an order of work, not structures, so its tentative design
+has no code listing; the code is in the tentative designs of the later
+pages. What the later pages fill in: each page's own tentative design, in
+the order of D1.3's map, and the stated tolerances of D1.2 (per term on
+[page 7](07-pme-long-range.md) for PME, and for sums over ranks on
+[page 3](03-parallelization.md#10-sums-over-ranks-and-reproducibility)).
 
 ## What else it affects
 
 - Every page. This page orders their work.
 - [Page 6](06-neighbor-lists.md): image shifts in the neighbor list for small
   boxes (its section 4, moved there from this page).
-- [Page 5](05-plugins-mpi-and-library-versions.md): a virial as a plugin capability (section 5).
+- [Page 7](07-pme-long-range.md): the FFT library for PME (moved there from
+  this page).
+- [Page 10](10-thermostats-barostats-ensembles.md): Monte Carlo or
+  virial-based barostats (moved there from this page), with a virial as a
+  plugin capability ([page 5](05-plugins-mpi-and-library-versions.md),
+  section 5).

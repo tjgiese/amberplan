@@ -1402,7 +1402,7 @@ struct RunPlan {                       // what the JSON input becomes
     std::vector<HamiltonianPlan> hamiltonians;
     std::vector<SystemPlan>      systems;
     std::vector<GroupPlan>       groups;
-    template <class F> void visit_members(F&& f) {      // page 2, section 4
+    template <class F> void visit_members(F&& f) {      // D2.4
         f(topologies); f(selections); f(hamiltonians); f(systems); f(groups);
     }
 };
@@ -1422,7 +1422,7 @@ struct RunPlan {                       // what the JSON input becomes
 - Users must learn the three-part model (topology, Hamiltonian, state).
 
 **Performance**
-- Read once by rank 0 and broadcast as a `RunPlan` (page 2, section 4). It has
+- Read once by rank 0 and broadcast as a `RunPlan` (D2.4). It has
   no effect on the speed of the run.
 
 ### Suggested choice: the structure above, names to be settled

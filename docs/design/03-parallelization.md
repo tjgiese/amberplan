@@ -93,7 +93,7 @@ Two words of this design describe the answer:
 more systems together. Every rank belongs to exactly one group. Groups run
 side by side and talk to each other only for exchanges (section 9). Closest
 in sander and pmemd: the ranks that run one line of a groupfile, except that
-a group can hold several systems (page 2, section 10).
+a group can hold several systems (D2.10).
 
 **Task.** A part of a group's ranks, with its own communicator, that runs some
 of the group's force providers. For example, in a QM/MM group of 128 ranks,
@@ -172,7 +172,7 @@ private:
 ```
 
 A group's systems are stepped one after another on all the group's ranks
-(page 2, section 10). Systems that should run side by side, each on its own
+(D2.10). Systems that should run side by side, each on its own
 ranks, go in separate groups.
 
 ### Option A: equal groups (pmemd's rule)
@@ -392,7 +392,7 @@ order also keeps the sums in a fixed order, which section 10 needs.
 **The decision:** who reads the input files, and which ranks receive which
 objects?
 
-[Page 2, section 12](02-data-structures.md#12-broadcasting-with-mpi) decided
+[D2.12](02-data-structures.md#d212-broadcasting-with-mpi) decided
 *how* an object is sent: each struct lists its members once, and two MPI calls
 send any object ([serialization](CPP_WORDS.md#serialization)). It also decided
 what is never sent: the MM Hamiltonian parameters are compiled on every rank,
@@ -417,7 +417,7 @@ broadcast(run, world.handle(), 0);                      // page 2's two calls, o
 - Every rank holds every topology and every Hamiltonian, including those of
   other groups' systems. A run with a million-atom complex in one group and a
   ligand in water in another gives the ligand's ranks about 150 MB each of a
-  topology they never use (the size estimate of page 2, section 13); with 64
+  topology they never use (the size estimate of D2.13); with 64
   ranks per node, about 10 GB per node.
 
 **Performance**
@@ -512,7 +512,7 @@ objects its group uses (see the tentative design below).
 **The decision:** when the MM task of a group has several ranks, how do they
 divide one system's MM work in phase 1?
 
-Page 2, section 13 decided the indices: the shared data uses global atom ids,
+D2.13 decided the indices: the shared data uses global atom ids,
 and each rank derives local arrays and **local term lists**, the terms this
 rank computes, with their atoms as local slots. It also decided that the first
 implementation uses the **identity mapping**: every atom is local and owned,
@@ -619,7 +619,7 @@ Domain decomposition later changes what `rebuild_local_terms` selects, what
 what the atom arrays hold (owned atoms plus ghosts), and the communication (ghost
 coordinates and forces instead of a sum), not the kernels. Section 6 lists
 what that later step must decide.
-[Page 2, section 13](02-data-structures.md#13-atom-indices-when-the-atoms-are-divided-among-ranks)
+[D2.13](02-data-structures.md#d213-atom-indices-when-the-atoms-are-divided-among-ranks)
 explains why the CPU path, whose QM/MM and ML runs are dominated by the QM or
 ML step, keeps every atom on every rank by default, and its option D lets the
 MM kernels work on a sorted copy of a region of space without dividing the
@@ -655,7 +655,7 @@ the decisions are:
 |----------|-------------------|---------|-----|
 | How space is divided | bricks in Cartesian coordinates; bricks in fractional coordinates | fractional | Any triclinic box is handled the same way: a brick is a range of each fractional coordinate, and an atom's brick follows from s = H⁻¹r. The halo width along each cell vector follows exactly from the cutoff and the cell (code below). |
 | How ghosts are exchanged | one message to each of 26 neighbors; the [staged halo exchange](METHODS.md#staged-halo-exchange) (6 messages), repeated when the halo is wider than a brick | staged | Fewer, larger messages, and the edges and corners come for free. Repeating a stage handles thin bricks (many ranks, small box). |
-| When send lists are rebuilt | every step; cached, and rebuilt together with every re-sort of the local atoms | cached, rebuilt with the re-sort | The example caches its send lists and then re-sorts the atoms, so it sends the wrong atoms. Page 2, section 13: anything indexed by local position is rebuilt with the local order. |
+| When send lists are rebuilt | every step; cached, and rebuilt together with every re-sort of the local atoms | cached, rebuilt with the re-sort | The example caches its send lists and then re-sorts the atoms, so it sends the wrong atoms. D2.13: anything indexed by local position is rebuilt with the local order. |
 | Which rank computes a term or a pair that spans ranks | the owner of a chosen atom (the first); the [midpoint method](METHODS.md#midpoint-method); a half-shell of neighbor bricks | the owner of the first atom for bonded terms; the midpoint method or the owner rule for pairs, decided with the neighbor-list page | Whatever the rule, each term is computed exactly once, and every rank reaches the same answer from the same data. The example combines a half-shell with a coordinate tie-breaker applied in each rank's own frame, so the two can disagree and some pairs are probably computed on neither rank. |
 | Load balance | equal bricks; boundaries that move with the load | equal bricks first | Solvated systems are nearly uniform. Moving boundaries come when a measurement shows the need. |
 | PME across ranks | (the PME page) | — | The example sums the whole grid on every rank, which does not scale; the PME page decides the distributed grid and FFT. |
@@ -674,7 +674,7 @@ double halo_fraction_a(const Box& box, double cutoff_plus_skin) {
 ```
 
 **What phase 1 already does so that none of this changes a kernel:**
-- the shared data uses global atom ids (page 2, section 13);
+- the shared data uses global atom ids (D2.13);
 - the kernels take local term lists and local arrays (section 5);
 - the atom arrays store the owned atoms first, then ghosts, with a count of the
   owned ones; in phase 1 the ghost part is empty;
@@ -692,7 +692,7 @@ In an MM → QM/MM change the energy is U(λ) = (1 − λ) U₀ + λ U₁, where
 the MM energy and U₁ the QM/MM energy. With a linear schedule, U₀ and U₁ from
 one evaluation give U at every λ, and dU/dλ = U₁ − U₀, at no extra cost. Most
 of the work is the same in both: the solvent, the Lennard-Jones pairs, the MM
-terms outside the region. [Page 2, section 5](02-data-structures.md#5-where-the-parameters-actually-used-live)
+terms outside the region. [D2.5](02-data-structures.md#d25-where-the-parameters-actually-used-live)
 decided where the data lives (one topology, the terms the QM region replaces
 in their own block, two charge sets) and showed that the shared block and the
 Lennard-Jones pairs are computed once and count for both.
@@ -707,7 +707,7 @@ both systems at once ("in tandem"). That gives two options.
 The group has an MM task and a QM task. The MM task computes the shared block
 once, plus the terms that differ between U₀ and U₁; the QM task computes the
 QM part of U₁. U₀ and U₁ come out as force provider energies of one
-evaluation (page 2, section 11).
+evaluation (D2.11).
 
 ```cpp
 GroupPlan g{ .name = "mm-to-qmmm", .size = 72,
@@ -885,7 +885,7 @@ Communicator leaders = world.split(group.rank() == 0 ? 0 : MPI_UNDEFINED, world.
 The acceptance test needs energies: for temperature exchange, each replica's
 energy; for λ exchange, each replica's energy at the partner's λ, which a
 linear schedule gives from the force provider energies at no cost, and other
-cases from a trial evaluation (page 2, section 11).
+cases from a trial evaluation (D2.11).
 
 ### Option A: the states travel
 
@@ -915,7 +915,7 @@ Hamiltonian it uses.
 
 ```cpp
 struct ExchangeLabel {                          // a few numbers
-    std::vector<double> control;                // λ values (page 2, section 4)
+    std::vector<double> control;                // λ values (D2.4)
     double        temperature = 300.0;          // K; velocities are rescaled by √(T_new / T_old)
     std::uint32_t hamiltonian = 0;              // index into Run::hamiltonians
     std::uint32_t replica = 0;                  // which replica this label belongs to, for the output
@@ -1133,7 +1133,7 @@ private:
 ### Groups and the run: page 2's structures, completed (sections 1–5, 9)
 
 ```cpp
-struct Group {                                      // page 2, section 10
+struct Group {                                      // D2.10
     std::string name;
     std::size_t index = 0;                          // which RunPlan::groups entry
     std::vector<System> systems;                    // stepped in turn on all the group's ranks (section 1)
@@ -1160,7 +1160,7 @@ const Communicator& task_comm(const Group& g, const GroupPlan& gp, const ForcePr
 Run setup(const Communicator& world, const std::string& input) {
     Run run;
     if (world.rank() == 0) run.plan = read_run_plan(input);       // the inputs page
-    broadcast(run.plan, world.handle(), 0);                       // page 2, section 12
+    broadcast(run.plan, world.handle(), 0);                       // D2.12
     check_group_sizes(run.plan, world.size());                    // section 1: the sizes add up
     run.group.index = group_of(run.plan, world.rank());
     run.group.comm  = world.split(static_cast<int>(run.group.index), world.rank());
@@ -1190,7 +1190,7 @@ int main(int argc, char** argv) {
 ```cpp
 void rebuild_local_terms(const MmParameters& mm, const AtomArrays& atoms, const GlobalToLocal& map,
                          const Communicator& task, LocalTerms& out);
-    // page 2, section 13, given this rank's place in the task.
+    // D2.13, given this rank's place in the task.
     // Phase 1 (identity mapping): an even slice of each term block (section 5).
     // Domain decomposition: the terms this rank owns, by the rule of section 6.
 
@@ -1230,7 +1230,7 @@ uses:
 | Plain MM | one group, one task "mm" over all its ranks; replicated data (section 5); domain decomposition later (section 6) |
 | Several systems per rank | `Group::systems`, stepped in turn on all the group's ranks |
 | Alchemical change of atoms (TI, FEP, MBAR) | one group per λ window, or several windows in one group; λ exchange as labels (section 9) |
-| Parameter-interpolated TI (PITI) | the parameter view is derived on each rank from the broadcast path (page 2, section 12); nothing new here |
+| Parameter-interpolated TI (PITI) | the parameter view is derived on each rank from the broadcast path (D2.12); nothing new here |
 | Replica exchange, nonequilibrium switching | `Run::leaders`; `ExchangeLabel`; swaps inside a group in memory |
 | QM/MM | a `TaskPlan` "qm"; the plugin's communicator by its `MpiMode` (section 8) |
 | MM → QM/MM | one group with tasks "mm" and "qm"; U₀ and U₁ from one pass (section 7) |

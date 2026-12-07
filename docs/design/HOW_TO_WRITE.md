@@ -52,7 +52,8 @@ the pages before it.
 1. **Title** `# N. <issue>`, then a short note block: draft status and date,
    and that the page is discussion material (no starting assumptions here:
    nobody has seen the options yet).
-2. **A numbered list of the page's sections** (one per decision).
+2. **A numbered list of the page's sections** (one per decision), each
+   with its label (below).
 3. **The page's conventions:** a sentence saying that each option has
    Benefits, Limitations and Performance lists and each decision ends with a
    suggested choice; and the code conventions (below).
@@ -64,7 +65,8 @@ the pages before it.
    comments "concerns". It starts with a short **"Adopted from earlier
    pages"** list: what the page takes as given from the earlier tentative
    designs, with links.
-5. **One section per decision.** Each has:
+5. **One section per decision,** headed `## DX.Y <title>` (the label,
+   below). Each has:
    - **the decision** in one sentence;
    - **the options**, one subsection each, every one with a small code sample
      and three lists: **Benefits**, **Limitations**, **Performance**.
@@ -81,8 +83,9 @@ the pages before it.
 6. **Starting assumptions (for discussion).** What the suggestions take as
    given (the earlier "decided" points), each with the sections that depend
    on it.
-7. **Tentative design.** It opens with a table naming the option suggested
-   for each section's question, and says that the design is that combination:
+7. **Tentative design.** It opens with a table (Decision | Question |
+   Suggested option) naming the option suggested for each section's
+   question, and says that the design is that combination:
    a different option in a row changes the parts that cite its section. The page's suggested choices added up into one
    complete design: a diagram, then one listing of the full structures and
    interfaces, each member with a comment linking the section it comes from.
@@ -94,6 +97,18 @@ the pages before it.
 
 Optional: a collapsible "C++ used on this page" box, for committee members who
 know only older C++, when the page uses newer features.
+
+## Decision labels (DX.Y)
+
+Every numbered section has a label **DX.Y**: D for decision, X the page
+number, Y the section number (D2.13 is the thirteenth section of page 2). Sections without
+options (a checklist, a map) are labelled too, so Y is always the section
+number. The label appears in the section's heading, in the page's list of
+sections, in the tentative-design table, and in every cross-reference,
+which also links the section: `[D2.13](02-data-structures.md#d213-atom-indices-when-the-atoms-are-divided-among-ranks)`, not
+"D2.13". At a first mention on a page, add the section's short
+name ("D2.13, atom indices under domain decomposition"). Pages that are not
+rewritten yet keep their old section numbers until they are.
 
 ## Rules for the code samples
 

@@ -33,7 +33,7 @@ Tells the compiler to place every object of a type at an address that is a
 multiple of the given number of bytes. `alignas(32)` on a 32-byte record
 puts each record at the start of a 32-byte block, so one aligned 256-bit
 vector load reads it, and no record straddles two 64-byte cache lines
-(`PackedAtom`, [page 2, section 2](02-data-structures.md#2-coordinates-velocities-and-forces)).
+(`PackedAtom`, [D2.2](02-data-structures.md#d22-coordinates-velocities-and-forces)).
 `static_assert(sizeof(PackedAtom) == 32)` makes the build fail if the record
 ever grows. Fortran has no portable equivalent; compilers offer directives
 such as `!DIR$ ATTRIBUTES ALIGN`.

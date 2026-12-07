@@ -1,5 +1,10 @@
 # 4. Files, the existing tools, and Python
 
+> **Incomplete: not ready for discussion.** This page is a draft placeholder
+> (marked 2026-12-07). It keeps its material in one place until the page is
+> rewritten in the current page form ([how the pages are written](HOW_TO_WRITE.md)).
+> Its contents are unfinished and may disagree with pages 1–3.
+
 > **Old page numbers.** This page has not yet been rewritten for the new
 > page order ([page 1, the development order](01-scope-and-roadmap.md#how-the-design-pages-follow-these-steps)). Until 2026-12-05 it was page 3.
 > Page numbers in its text are the old ones: old page 3 is now

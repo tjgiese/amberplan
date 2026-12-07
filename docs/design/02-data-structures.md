@@ -14,26 +14,26 @@
 > [tentative design](#tentative-design) names the option suggested for each
 > question. Each section compares its question with how GROMACS, LAMMPS and
 > sander/pmemd handle it, where their documentation could be checked
-> (sections 5, 6, 11 and 12 have no comparison yet). Carried over from
+> (D2.5, D2.6, D2.11 and D2.12 have no comparison yet). Carried over from
 > the first page 2 (2026-12-02): interleaved coordinates
-> (section 2, which gains one option), one vector per term of small [structs](CPP_WORDS.md#struct-and-class)
-> (section 3), members listed once for MPI (section 12), public data for
-> passive structs (section 14).
+> (D2.2, which gains one option), one vector per term of small [structs](CPP_WORDS.md#struct-and-class)
+> (D2.3), members listed once for MPI (D2.12), public data for
+> passive structs (D2.14).
 
-1. [What a system is: topology, Hamiltonian and state](#1-what-a-system-is)
-2. [Coordinates, velocities and forces in memory](#2-coordinates-velocities-and-forces)
-3. [How the topology is organized](#3-topology-and-parameters)
-4. [Control variables: what λ is](#4-control-variables-what-λ-is)
-5. [Where the parameters actually used live](#5-where-the-parameters-actually-used-live)
-6. [How parameter builders work together](#6-how-parameter-builders-work-together)
-7. [End states that differ in atoms](#7-end-states-that-differ-in-atoms)
-8. [Parameter-interpolated end states (PITI)](#8-parameter-interpolated-end-states-piti)
-9. [Particles that QM/MM adds or treats differently](#9-particles-that-qmmm-adds-or-treats-differently)
-10. [Several systems per rank, and replicas](#10-several-systems-per-rank-and-replicas)
-11. [What an evaluation produces, and two evaluation slots](#11-what-an-evaluation-produces-and-two-evaluation-slots)
-12. [Broadcasting objects with MPI, including pointer members](#12-broadcasting-with-mpi)
-13. [Atom indices when the atoms are divided among ranks](#13-atom-indices-when-the-atoms-are-divided-among-ranks)
-14. [Private members and accessors, or public data](#14-private-members-and-accessors-or-public-data)
+1. [D2.1 What a system is: topology, Hamiltonian and state](#d21-what-a-system-is)
+2. [D2.2 Coordinates, velocities and forces in memory](#d22-coordinates-velocities-and-forces)
+3. [D2.3 How the topology is organized](#d23-topology-and-parameters)
+4. [D2.4 Control variables: what λ is](#d24-control-variables-what-λ-is)
+5. [D2.5 Where the parameters actually used live](#d25-where-the-parameters-actually-used-live)
+6. [D2.6 How parameter builders work together](#d26-how-parameter-builders-work-together)
+7. [D2.7 End states that differ in atoms](#d27-end-states-that-differ-in-atoms)
+8. [D2.8 Parameter-interpolated end states (PITI)](#d28-parameter-interpolated-end-states-piti)
+9. [D2.9 Particles that QM/MM adds or treats differently](#d29-particles-that-qmmm-adds-or-treats-differently)
+10. [D2.10 Several systems per rank, and replicas](#d210-several-systems-per-rank-and-replicas)
+11. [D2.11 What an evaluation produces, and two evaluation slots](#d211-what-an-evaluation-produces-and-two-evaluation-slots)
+12. [D2.12 Broadcasting objects with MPI, including pointer members](#d212-broadcasting-with-mpi)
+13. [D2.13 Atom indices when the atoms are divided among ranks](#d213-atom-indices-when-the-atoms-are-divided-among-ranks)
+14. [D2.14 Private members and accessors, or public data](#d214-private-members-and-accessors-or-public-data)
 
 Then the [starting assumptions](#starting-assumptions-for-discussion) the
 suggestions rest on, and the [tentative design](#tentative-design): the
@@ -46,7 +46,7 @@ are modern C++ (C++20): data in standard [containers](CPP_WORDS.md#container),
 [owning pointers](CPP_WORDS.md#owning-pointer) (smart pointers),
 [raw pointers](CPP_WORDS.md#raw-pointer) and [handles](CPP_WORDS.md#handle) only at the MPI and
 plugin C interfaces, and no manual allocation (`new`). The samples in
-sections 1–14 are illustrations, simplified to show one idea. The tentative design at the bottom is the exception: it is
+D2.1–D2.14 are illustrations, simplified to show one idea. The tentative design at the bottom is the exception: it is
 proposed code, complete enough for the later pages to build on.
 
 **C++ words used on this page,** each defined on the
@@ -160,7 +160,7 @@ Hamiltonian parameters**, which the MM force providers then compute with. In san
 terms, a parameter builder does what sander's QM/MM setup does when it edits the prmtop
 data in memory after reading it. Here the topology stays as read, and the
 edits are stored separately in the Hamiltonian, where they also remain as a
-record of what changed (sections 5 and 6).
+record of what changed (D2.5 and D2.6).
 
 Every parameter builder produces MM Hamiltonian parameters and nothing else:
 which terms are kept or replaced, which charges, which parameters are changed
@@ -198,7 +198,7 @@ they affect have been shown.
   alchemical changes of atoms, PITI, replica exchange and nonequilibrium
   switching, QM/MM, MM → QM/MM, ML/MM, and several QM regions.
 
-## 1. What a system is
+## D2.1 What a system is
 
 **The decision:** what makes up one system in a multi-system run, and which
 parts can systems share? A value that changes during a run, or differs between
@@ -278,10 +278,10 @@ struct System {
 };
 
 struct Hamiltonian {
-    std::vector<std::unique_ptr<ParameterBuilder>> parameter_builders; // the recipe (sections 5 and 6)
+    std::vector<std::unique_ptr<ParameterBuilder>> parameter_builders; // the recipe (D2.5 and D2.6)
     std::shared_ptr<const MmParameters>            mm;                 // their output: the MM Hamiltonian parameters
     std::vector<ForceProviderUse>                  force_providers;    // who computes what; each has a Weight: a constant, 1 − λ or λ
-    std::vector<ControlVariable>                   controls;           // declares that λ exists, by name (section 4)
+    std::vector<ControlVariable>                   controls;           // declares that λ exists, by name (D2.4)
 };
 
 struct State {
@@ -292,7 +292,7 @@ struct State {
 
 λ appears in two parts, in two roles. The Hamiltonian holds the **rule**, in
 two members: `controls` declares that a control variable named λ exists (one
-`ControlVariable`, section 4), and the `Weight` in each entry of
+`ControlVariable`, D2.4), and the `Weight` in each entry of
 `force_providers` says whether that force provider is weighted by 1 − λ, by
 λ, or by a constant. The state holds the **number** the rule is evaluated at,
 in `control`: for example λ = 0.35. A force provider never stores λ; at each
@@ -320,7 +320,7 @@ Sharing follows from the table:
 - The Hamiltonian contains the parameters of the Hamiltonian: what the kernels
   compute with sits next to the force providers that use it.
 - The topology stays the input as read. What a parameter builder changed is stored once
-  in the Hamiltonian, so it is computed once and stays on record (section 5).
+  in the Hamiltonian, so it is computed once and stays on record (D2.5).
 - Each part is shared exactly as far as it is the same, through
   `shared_ptr<const ...>`.
 - QM and ML settings stay out of the topology, which keeps the parm7 meaning
@@ -360,13 +360,13 @@ Sharing follows from the table:
 - **sander and pmemd** read the topology and its parameters from the prmtop
   (parm7) file and the coordinates from a separate restart file (inpcrd,
   rst7); the prmtop holds no coordinates. Inside the program the prmtop is
-  also the Hamiltonian, which is why QM/MM edits it (section 5).
+  also the Hamiltonian, which is why QM/MM edits it (D2.5).
 
 None of the three keeps a Hamiltonian apart from the topology, as option C
 does. The closest is GROMACS's free-energy topology, which carries a second
-(B) set of parameters next to the first (sections 7 and 8). The three run
+(B) set of parameters next to the first (D2.7 and D2.8). The three run
 one energy model per simulation; option C's split is what lets several
-Hamiltonians share one topology on one rank (section 10).
+Hamiltonians share one topology on one rank (D2.10).
 
 Sources: [gmx grompp](https://manual.gromacs.org/current/onlinehelp/gmx-grompp.html);
 [LAMMPS atom_style](https://docs.lammps.org/atom_style.html),
@@ -384,7 +384,7 @@ option C for a run in which every system has the same energy model. Three
 parts express every case, and the Hamiltonian holds the parameters it computes
 with.
 
-## 2. Coordinates, velocities and forces
+## D2.2 Coordinates, velocities and forces
 
 **The decision:** in the state, do we store n positions as three separate
 arrays (`x[n]`, `y[n]`, `z[n]`, the structure-of-arrays or SoA layout), or
@@ -548,7 +548,7 @@ A **slot** (type `Slot`) is an atom's position in the working copy: slot 0
 is the first entry of every packed array, slot 1 the second, and so on, in
 the sorted order. It is a third way to number the same atoms, next to the
 **global id** (`AtomId`, the atom's index in the topology) and the **local
-index** (`LocalIdx`, its place in a rank's state arrays, section 13). The
+index** (`LocalIdx`, its place in a rank's state arrays, D2.13). The
 working copy, its neighbor list and its term lists use slots only; the
 `SortedOrder` translates between slots and global ids in both directions.
 For example, six atoms that the sort puts in the order 3, 0, 5, 1, 4, 2 give
@@ -564,7 +564,7 @@ For example, six atoms that the sort puts in the order 3, 0, 5, 1, 4, 2 give
 An atom this rank does not compute has `slot_of[g] == kNoSlot`. `Slot` is a
 32-bit unsigned integer, not a 64-bit index: the neighbor list stores one per
 pair, so 4 bytes instead of 8 halve its size, and 4 billion slots per rank is
-far more than any rank holds. (The evaluation slots of section 11 are a
+far more than any rank holds. (The evaluation slots of D2.11 are a
 different thing: two result buffers per state.)
 
 ```cpp
@@ -585,14 +585,16 @@ SortedOrder sort_by_cell(const AtomArrays& atoms, std::span<const AtomId> mine,
 
 Everything indexed by packed slot (the neighbor list, the bonded term lists
 the kernels read) is rebuilt together with the order: the rule of
-[section 13](#13-atom-indices-when-the-atoms-are-divided-among-ranks).
+[D2.13](#d213-atom-indices-when-the-atoms-are-divided-among-ranks).
 
 #### Variant C1: 32-byte records per atom (the Google AI example)
 
 The Google AI example's layout. (The loops below index atoms by
 [slot](#the-order-in-space-shared-by-both-variants), their position in the
 working copy.) x, y and z take 24 bytes; the fourth 8-byte
-field holds the atom's value the pair loop needs most. [`alignas`](CPP_WORDS.md#alignas)(32)
+field holds the atom's value the pair loop needs most. The force record has
+the same shape: fx, fy and fz, and in its fourth field the electrostatic
+potential at the atom (explained below the code). [`alignas`](CPP_WORDS.md#alignas)(32)
 places each record on a 32-byte boundary. Two records fill one
 64-byte cache line, and no record straddles two lines.
 
@@ -603,7 +605,10 @@ struct alignas(32) PackedAtom {
 };                              // other way round: see "What still has to be chosen")
 static_assert(sizeof(PackedAtom) == 32);
 
-struct alignas(32) PackedForce { double fx, fy, fz, pad; };     // 32 bytes
+struct alignas(32) PackedForce {
+    double fx, fy, fz;
+    double phi;                 // electrostatic potential at the atom (below)
+};                                                              // 32 bytes
 
 struct PackedAtoms {                         // variant C1's working copy
     std::vector<PackedAtom>   atom;          // one per slot
@@ -615,16 +620,18 @@ struct PackedAtoms {                         // variant C1's working copy
 void nonbonded(PackedAtoms& w, const NeighborCsr& nl, const LjTable& lj) {
     for (Slot i = 0; i < nl.n_rows(); ++i) {
         const PackedAtom ai = w.atom[i];
-        double fx = 0, fy = 0, fz = 0;
+        double fx = 0, fy = 0, fz = 0, phi = 0;
         for (Slot j : nl.row(i)) {
             const PackedAtom aj = w.atom[j];               // one aligned 32-byte load
             const double dx = ai.x - aj.x, dy = ai.y - aj.y, dz = ai.z - aj.z;
-            const double g = pair_force(dx * dx + dy * dy + dz * dz, ai.q * aj.q,
-                                        lj(w.lj_type[i], w.lj_type[j]));
-            fx += g * dx;  fy += g * dy;  fz += g * dz;
+            const double r2 = dx * dx + dy * dy + dz * dz;
+            const double c = coulomb(r2);                  // erfc(βr)/r: potential per unit charge
+            const double g = pair_force(r2, ai.q * aj.q, lj(w.lj_type[i], w.lj_type[j]));
+            fx += g * dx;  fy += g * dy;  fz += g * dz;  phi += c * aj.q;
             w.force[j].fx -= g * dx;  w.force[j].fy -= g * dy;  w.force[j].fz -= g * dz;
+            w.force[j].phi += c * ai.q;
         }
-        w.force[i].fx += fx;  w.force[i].fy += fy;  w.force[i].fz += fz;
+        w.force[i].fx += fx;  w.force[i].fy += fy;  w.force[i].fz += fz;  w.force[i].phi += phi;
     }
 }
 ```
@@ -632,13 +639,57 @@ void nonbonded(PackedAtoms& w, const NeighborCsr& nl, const LjTable& lj) {
 `NeighborCsr` (one row of neighbor slots per atom) and `LjTable` (the
 Lennard-Jones parameters by pair of types) belong to the neighbor-list and
 energy pages; `pair_force` stands for the real-space Lennard-Jones plus
-Coulomb force divided by r.
+Coulomb force divided by r, and `coulomb` for the real-space Coulomb
+potential of a unit charge, erfc(βr)/r.
+
+**The force record's fourth field: the electrostatic potential.** The pair
+loop adds to `phi` of each atom the potential its neighbor creates there:
+φ_a = Σ_b q_b f(r_ab), with f the pair function of the electrostatic term.
+The electrostatic energy then needs no accumulator of its own:
+
+E_elec = ½ Σ_a q_a φ_a
+
+The ½ is there because each pair appears in the potential of both its atoms.
+The formula holds for every MM electrostatic term, because each is a product
+of two charges times a function of their positions: the real-space and
+reciprocal parts of PME, the Ewald self term, the corrections for excluded
+pairs, scaled 1-4 pairs, and softcore Coulomb (whose function also depends
+on λ). An energy of that form is quadratic in the charges, so φ_a is also
+∂E_elec/∂q_a.
+
+Benefits:
+- The potential at every atom comes out of the pass that computes the
+  forces. [D2.11](#d211-what-an-evaluation-produces-and-two-evaluation-slots)
+  asks for the potential at selected atoms (QM embedding, PITI), and this
+  record holds it for all of them.
+- dU/dλ for charges that change with λ is Σ_a φ_a dq_a/dλ, with no second
+  pass.
+- The field was padding before, so it costs no memory.
+
+Limitations:
+- The energy is right only once φ is complete: the real-space part from
+  this loop, PME's reciprocal part, the self term, the excluded-pair
+  corrections and the scaled 1-4 pairs (computed with the dihedrals), all
+  added into the same field before E_elec is formed.
+- One field holds the potential of one charge set. An MM → QM/MM change
+  ([D2.5](#d25-where-the-parameters-actually-used-live)) evaluates two
+  charge sets in one pass and needs a second potential, in a parallel
+  array.
+- It covers the MM–MM energy only. The QM–MM energy of a plugin is not
+  quadratic in the MM charges (the QM region polarizes), so the plugin
+  reports that energy itself.
+
+Performance:
+- One multiply-add per pair for each of the two atoms.
+- No extra memory traffic: the 32-byte force record is read and written
+  whole anyway, and the SIMD write-back below moves 4 doubles per atom,
+  the fourth now carrying φ.
 
 How SIMD uses it: the inner loop takes 4 neighbors at a time (AVX2, 4
 doubles per register). Four aligned record loads and a 4 × 4 transpose give
 one register of x values, one of y, one of z and one of charges for the 4
-neighbors; the force arithmetic then runs on whole registers. The forces of
-the 4 neighbors are written back the same way, transposed.
+neighbors; the force arithmetic then runs on whole registers. The forces and
+potentials of the 4 neighbors are written back the same way, transposed.
 
 #### Variant C2: GROMACS-style clusters of W atoms, SoA inside each cluster
 
@@ -655,7 +706,7 @@ constexpr int W = 4;                                     // AVX2, double precisi
 struct alignas(64) Cluster {                             // W atoms close in space: 128 bytes
     std::array<double, W> x, y, z, q;                    // 4 vector loads, no transpose
 };                                                       // padding atoms: q = 0
-struct alignas(64) ClusterForce { std::array<double, W> fx, fy, fz; };
+struct alignas(64) ClusterForce { std::array<double, W> fx, fy, fz, phi; };
 
 struct ClusterPair {
     std::uint32_t i, j;                                  // cluster indices
@@ -749,10 +800,12 @@ the LAMMPS documentation of `atom_modify`
 - **What fills the fourth field** (C1): the charge, with the LJ type in a
   parallel array (as above), or the LJ type, with the charge in a parallel
   array. The kernel needs both; the field should hold the one read in the
-  innermost arithmetic.
+  innermost arithmetic. The force record's fourth field holds the
+  electrostatic potential (above); the alternative is to leave it as
+  padding and accumulate the energy separately.
 - **The order in space:** plain cell order, or a space-filling curve
   (Morton or Hilbert order), which keeps more neighbors close in memory.
-- **What else reads the copy:** the bonded terms (option D of section 13
+- **What else reads the copy:** the bonded terms (option D of D2.13
   runs all of a rank's MM work on it) and PME's charge spreading.
 - **Precision:** doubles, for the reference build. A later mixed-precision
   build could store coordinates relative to each cell as floats, which
@@ -798,16 +851,16 @@ the LAMMPS documentation of `atom_modify`
   outside it depends on the choice.
 - Which variant, C1 or C2, is decided by the benchmark of the first pair
   kernel, with a plain option-B kernel kept as the reference.
-- [Section 13](#13-atom-indices-when-the-atoms-are-divided-among-ranks)'s
+- [D2.13](#d213-atom-indices-when-the-atoms-are-divided-among-ranks)'s
   option D builds on this: the working copy covers a region of space per
   rank.
 
-## 3. Topology and parameters
+## D2.3 Topology and parameters
 
 **The decision:** how does the topology hold atoms, bonded terms,
 exclusions, named selections and parameters? The topology holds the
 parameters as read; the parameters actually used are built from them
-(section 5) and stored in the same layout.
+(D2.5) and stored in the same layout.
 
 ```mermaid
 flowchart TB
@@ -879,7 +932,7 @@ struct Topology {
 
 **Performance**
 - Bonded kernels read i, j and type together, so each bond costs three
-  scattered loads: the SoA problem of section 2 again.
+  scattered loads: the SoA problem of D2.2 again.
 
 ### Option C: one vector per term, each entry a small struct
 
@@ -923,7 +976,7 @@ double bond_energy(const Topology& top, std::span<const double> xyz) {
   MPI or a C interface as raw bytes.
 
 **Limitations**
-- Many members to broadcast; section 12 answers that.
+- Many members to broadcast; D2.12 answers that.
 
 **Performance**
 - One contiguous record per term, read sequentially: the best access pattern
@@ -956,7 +1009,7 @@ tables small. Option C can do the same (a type index in each struct) or keep
 the parameters in the struct; the choice does not change the layout of the
 term lists. LAMMPS's per-atom storage suits domain decomposition, because
 the terms move with the atoms; this page keeps the terms global and derives
-each rank's local terms instead (section 13).
+each rank's local terms instead (D2.13).
 
 Sources: [Amber file formats](https://ambermd.org/FileFormats.php);
 [LAMMPS atom_style](https://docs.lammps.org/atom_style.html),
@@ -965,13 +1018,13 @@ Sources: [Amber file formats](https://ambermd.org/FileFormats.php);
 
 ### Suggested choice: option C
 
-**Why:** it applies the reasoning of section 2 to the topology. Data that is
+**Why:** it applies the reasoning of D2.2 to the topology. Data that is
 read together is stored together, and data that is read alone stays alone. It
 gives the best memory access for bonded kernels, and every field is named and
 typed, so offset bugs can't happen. Option A's one real advantage, a
-two-call broadcast, is available without its bookkeeping (section 12).
+two-call broadcast, is available without its bookkeeping (D2.12).
 
-## 4. Control variables: what λ is
+## D2.4 Control variables: what λ is
 
 **The decision:** is λ one number in the state, or one of several named
 control variables, and where does a λ that changes during the run come from?
@@ -1121,7 +1174,7 @@ and adds up the nonequilibrium work.
 GROMACS's fixed set of named components is halfway between options A and B:
 several controls, but the names are built into the program. Option B lets
 the Hamiltonian declare the controls it needs, for example one per edge of an
-alchemical graph (section 7), which a fixed list cannot express. LAMMPS's
+alchemical graph (D2.7), which a fixed list cannot express. LAMMPS's
 variables are general, but they are attached to parameters in the input
 script, not declared by an energy model.
 
@@ -1226,7 +1279,7 @@ void evaluate(const Hamiltonian& h, const State& s, Request req, Evaluation& out
   Σᵤ wᵤ(c′) Uᵤ, from the stored `force_provider_energy` and `Weight::value`
   called with c′, with no new evaluation.
 
-## 5. Where the parameters actually used live
+## D2.5 Where the parameters actually used live
 
 **The decision:** when a Hamiltonian uses MM parameters that differ from the
 ones read, where are the changed parameters stored?
@@ -1239,7 +1292,7 @@ Several use cases change the MM parameters without changing the particles:
 - **an alchemical end state** changes the terms and charges of its region;
 - **REST2** scales the dihedrals, Lennard-Jones well depths and charges of a
   "hot" region;
-- **PITI** makes some parameters functions of λ (section 8).
+- **PITI** makes some parameters functions of λ (D2.8).
 
 Today, sander turns on QM/MM by **editing the topology in memory** after it
 reads the prmtop: the MM charges of the QM atoms are set to zero, so the MM
@@ -1359,11 +1412,11 @@ void bond_kernel(std::span<const Bond> bonds, std::span<const BondType> types,
 ```
 
 With several parameter builders (a QM region and a REST2 region, say), the parameter builders
-annotate and one compile step writes the blocks (section 6).
+annotate and one compile step writes the blocks (D2.6).
 
 What the blocks are and aren't:
 - **Built once,** at setup, on every rank, from the broadcast topology and the
-  broadcast recipe. They are never broadcast themselves (section 12).
+  broadcast recipe. They are never broadcast themselves (D2.12).
 - **Not there to skip work.** The QM region's few terms are a tiny fraction of
   the list. The split lets each term be computed once without a branch: block
   0 counts for both end states, block 1 for the MM end state only.
@@ -1377,7 +1430,7 @@ What the blocks are and aren't:
   what the two end states share. Neither is found by comparing topologies.
 
 **Benefits**
-- One topology, the input as read, as section 1 requires.
+- One topology, the input as read, as D2.1 requires.
 - The kernels loop over plain contiguous lists, so vectorization, unrolling
   and GPU coalescing are those of plain MM.
 - The parameter builder is kept (the recipe), so each rank rebuilds the parameters, a
@@ -1387,7 +1440,7 @@ What the blocks are and aren't:
 - The blocks can be checked against sander's in-memory edit, term by term.
 
 **Limitations**
-- A second copy of the parameters (section 1, Performance).
+- A second copy of the parameters (D2.1, Performance).
 - The rules (which boundary terms are kept, how charge is redistributed) are
   written once and tested; sander's rules are the reference.
 - The summation order differs from sander's, so comparisons agree to
@@ -1460,7 +1513,7 @@ same lists and loses precision to cancellation. An edited topology is still
 useful as an exported file, for checking against sander: written on request,
 clearly named, and never read back as the system.
 
-## 6. How parameter builders work together
+## D2.6 How parameter builders work together
 
 **The decision:** when a Hamiltonian has several parameter builders, and some of them
 remove terms, how does each one see the work of the others?
@@ -1616,7 +1669,7 @@ record that the stored output is for: the tags say which parameter builder chang
 term, which is useful for debugging. Option B loses that record in zeros;
 options C and D make the order of the parameter builders matter.
 
-## 7. End states that differ in atoms
+## D2.7 End states that differ in atoms
 
 **The decision:** does a topology hold only the two end states of one
 transformation (λ = 0 and λ = 1), or every end state of a transformation
@@ -1707,7 +1760,7 @@ struct AlchemicalParameterBuilder : ParameterBuilder {   // one per Hamiltonian
 - The vanished end states add atoms but few interactions: with their
   interactions with the rest turned off, they cost little beyond their own
   terms.
-- The region blocks are compiled once (section 6), not tested per term.
+- The region blocks are compiled once (D2.6), not tested per term.
 
 ### How other MD packages do it
 
@@ -1734,7 +1787,7 @@ phase anyway (page 1). Allowing any number of end states, rather than exactly
 two, costs little when the structures are first designed, and it keeps open
 the consistent-ensemble transformation graphs.
 
-## 8. Parameter-interpolated end states (PITI)
+## D2.8 Parameter-interpolated end states (PITI)
 
 **The decision:** where do the parameters live when they, rather than the
 energies, depend on λ?
@@ -1850,9 +1903,9 @@ Sources: [GROMACS free-energy interactions](https://manual.gromacs.org/current/r
 **Why:** it adds PITI without touching the regular kernels. The topology and
 the parameters stay shared, the Hamiltonian stays a fixed function (the path
 is a parameter builder's output), and the state carries only λ and a derived view, as
-section 4 asks.
+D2.4 asks.
 
-## 9. Particles that QM/MM adds or treats differently
+## D2.9 Particles that QM/MM adds or treats differently
 
 This is a checklist, not a choice: how the particles that QM/MM treats
 specially fit the three parts.
@@ -1911,7 +1964,7 @@ QM water with an M site, link atoms, and different constraints.
 - **LAMMPS** runs QM/MM through `fix mdi/qmmm`, which sends commands to an
   external QM code through the MolSSI Driver Interface (MDI); `fix qmmm` and
   `fix qmmm/xtb` are other routes.
-- **sander** turns on QM/MM by editing the topology in memory (section 5).
+- **sander** turns on QM/MM by editing the topology in memory (D2.5).
 
 Here the engine places the link atoms (a
 [starting assumption](#starting-assumptions-for-discussion)), so they are
@@ -1922,7 +1975,7 @@ every QM plugin.
 Sources: [GROMACS QM/MM](https://manual.gromacs.org/current/reference-manual/special/qmmm.html);
 [LAMMPS fix mdi/qmmm](https://docs.lammps.org/fix_mdi_qmmm.html).
 
-## 10. Several systems per rank, and replicas
+## D2.10 Several systems per rank, and replicas
 
 **The decision:** can one rank hold more than one system?
 
@@ -2002,7 +2055,7 @@ groupfiles exist, and costs nothing when the user asks for one system per
 group. How many ranks a group gets, and how its ranks divide the work, is
 [page 3](03-parallelization.md)'s question.
 
-## 11. What an evaluation produces, and two evaluation slots
+## D2.11 What an evaluation produces, and two evaluation slots
 
 **The decision:** what does one energy evaluation produce, and does a state
 keep one result or two?
@@ -2012,7 +2065,7 @@ The methods of page 1 need more than a total energy and forces:
 | Method | Needs | Implication for the data |
 |--------|-------|--------------------------|
 | Hamiltonian replica exchange, Monte Carlo moves (barostat, others) | energies **and** forces of both candidates; the accepted one continues with its own forces | two evaluation slots per state; the algorithm selects one, with no recomputation |
-| TI | dU/dλ every step | `dU_dc`, one per control variable: the chain rule through the weights plus each force provider's own ∂U/∂λ (section 4) |
+| TI | dU/dλ every step | `dU_dc`, one per control variable: the chain rule through the weights plus each force provider's own ∂U/∂λ (D2.4) |
 | FEP, MBAR | energies at other λ values, **no forces** | an energy-only request; energies per force provider use, recombined |
 | Nonequilibrium switching | energies at the old and new control values, or dU/dλ | energies per force provider use |
 | PITI | dU/dλ through dp/dλ; energies at every λ | parameter sums for the perturbed entries, and the potential at the perturbed atoms, on output steps only |
@@ -2037,9 +2090,9 @@ The methods of page 1 need more than a total energy and forces:
 ```cpp
 struct Evaluation {
     double energy = 0.0;
-    std::vector<double> force;               // 3 per held atom (section 13)
+    std::vector<double> force;               // 3 per held atom (D2.13)
     std::vector<double> force_provider_energy; // one per ForceProviderUse, unweighted, for FEP/MBAR
-    std::vector<double> dU_dc;               // one per control variable: ∂U/∂c, for TI (section 4)
+    std::vector<double> dU_dc;               // one per control variable: ∂U/∂c, for TI (D2.4)
     std::optional<Virial> virial;            // only when requested
     std::vector<double> potential;           // at the requested atoms (embedding, PITI)
     ParameterSums param_sums;                // PITI, output steps only
@@ -2081,7 +2134,7 @@ Hamiltonian exchange free of recomputation, and the energies of each force provi
 the optional virial and the potential array serve the free-energy methods
 without a second interface.
 
-## 12. Broadcasting with MPI
+## D2.12 Broadcasting with MPI
 
 **The decision:** rank 0 reads the input and builds the topology. How do the
 other ranks get a copy, with few MPI calls, in a way that doesn't break when
@@ -2100,7 +2153,7 @@ A note on cost: the topology is broadcast once, at setup. Even 100 separate
 `MPI_Bcast` calls take milliseconds. The reason to pack (to
 [serialize](CPP_WORDS.md#serialization) an object into bytes) is convenience and
 robustness. The data that crosses MPI every step (coordinates, forces) is
-already one flat array (section 2).
+already one flat array (D2.2).
 
 ### Option A: a hand-written pack and unpack per class
 
@@ -2296,8 +2349,8 @@ The pointer rules above, applied to the structures of this page:
 |-----------|------------|--------------|
 | `Topology` | sent once (shared by every system that uses it) | unpacked |
 | a Hamiltonian's parameter builders, force provider specifications, restraints, controls | sent once per distinct Hamiltonian (tag, then object, for the polymorphic ones) | unpacked |
-| `MmParameters` (the MM Hamiltonian parameters) | **not sent** | compiled from the topology and the parameter builders (section 6) |
-| parameter views (PITI), neighbor lists, local term lists (section 13) | **not sent** | rebuilt from the data above and the state |
+| `MmParameters` (the MM Hamiltonian parameters) | **not sent** | compiled from the topology and the parameter builders (D2.6) |
+| parameter views (PITI), neighbor lists, local term lists (D2.13) | **not sent** | rebuilt from the data above and the state |
 | plugin instances, communicators, GPU buffers | **not sent** | created from the settings that were sent |
 
 The MM Hamiltonian parameters are the largest derived object. Compiling them
@@ -2361,7 +2414,7 @@ into a compile error. The pointer rules are few and local:
 If we later need portable checkpoint files or many polymorphic types, cereal
 can replace the packer behind the same member lists.
 
-## 13. Atom indices when the atoms are divided among ranks
+## D2.13 Atom indices when the atoms are divided among ranks
 
 **The decision:** when the atoms of one system are divided among the ranks of
 its group, which indices do the shared data and the kernels use?
@@ -2412,7 +2465,7 @@ its time, and the two main kinds of run differ:
   time in the pair loop and PME over many atoms with a cheap potential. They
   will mostly run on the GPU MM kernels. A GPU code keeps a whole system on
   its device and arranges the atoms itself: it sorts them into cells and
-  chooses its own layout ([section 2](#2-coordinates-velocities-and-forces),
+  chooses its own layout ([D2.2](#d22-coordinates-velocities-and-forces),
   option C). The spatial division happens inside the GPU code, on the
   device; the host's `AtomArrays` are read and written only at upload and
   download, on output steps.
@@ -2478,7 +2531,7 @@ void rebuild_local_terms(const MmParameters& mm, const AtomArrays& atoms,
 
 **Benefits**
 - The shared data never changes, whatever the decomposition: one topology and
-  one set of MM Hamiltonian parameters, as sections 1 and 5 require.
+  one set of MM Hamiltonian parameters, as D2.1 and D2.5 require.
 - The kernels see only local indices and contiguous local arrays, the same
   loops with or without decomposition.
 - Annotations, blocks and selections stay in global ids, so a QM region or an
@@ -2511,7 +2564,7 @@ is) in the migration messages, so no rank holds the global term lists.
 **Limitations**
 - The topology is no longer one shared object on each rank; the term data is
   spread over the ranks and changes as atoms move.
-- Parameter builders and annotations work on the global term lists (section 6), which
+- Parameter builders and annotations work on the global term lists (D2.6), which
   no longer exist on any rank.
 - Migration messages are larger and more complex.
 
@@ -2528,7 +2581,7 @@ that atoms close in space are close in memory. The MM kernels (pairs and
 bonded terms) run on that copy, and the forces are added back into the
 full-size array, then summed over the ranks as in option A. The copy is the
 packed, spatially sorted working copy of
-[section 2, option C](#2-coordinates-velocities-and-forces) (records or
+[D2.2, option C](#d22-coordinates-velocities-and-forces) (records or
 clusters), restricted to this rank's region and the atoms around it.
 
 ```cpp
@@ -2536,14 +2589,14 @@ class MmWorkspace {                      // inside the CPU MM force provider; de
 public:
     void rebuild(const AtomArrays& atoms, const Box& box, const Communicator& task);
         // with the neighbor list: choose this rank's region, sort its atoms and
-        // the atoms around it (sort_by_cell, section 2), rebuild the pair and
+        // the atoms around it (sort_by_cell, D2.2), rebuild the pair and
         // term lists in packed slots
     void gather(std::span<const double> xyz);               // every step: full array -> packed
     void scatter_forces(std::span<double> force) const;     // every step: packed -> full array (+=)
 private:
-    SortedOrder   order_;                // section 2: slot <-> global id; the region's atoms first
+    SortedOrder   order_;                // D2.2: slot <-> global id; the region's atoms first
     std::size_t   n_region_ = 0;         // slots [0, n_region_) are this rank's region
-    PackedAtoms   packed_;               // section 2, variant C1 (or Clusters, variant C2)
+    PackedAtoms   packed_;               // D2.2, variant C1 (or Clusters, variant C2)
     NeighborCsr   pairs_;                // pairs with at least one atom in the region, packed slots
     LocalTerms    terms_;                // bonded terms of the region, packed slots
 };
@@ -2577,7 +2630,7 @@ sum_over_ranks(eval.force, task);        // as in option A: every rank has every
 - The sort must be deterministic (ties broken by global id), so that two
   runs on the same ranks add the forces in the same order and give the
   bit-identical trajectories of
-  [page 1's acceptance test](01-scope-and-roadmap.md#2-the-first-milestones-acceptance-test),
+  [page 1's acceptance test](01-scope-and-roadmap.md#d12-the-first-milestones-acceptance-test),
   item 3. Different rank counts give different regions and summation
   orders, which that item allows within a tolerance.
 - One more layout to test against the reference.
@@ -2638,16 +2691,16 @@ the LAMMPS developer guide, "Partitioning"
 
 **Why:**
 - Option B keeps the shared, read-only topology and Hamiltonian parameters
-  of sections 1 and 5 in global ids, and gives the kernels per-rank arrays
+  of D2.1 and D2.5 in global ids, and gives the kernels per-rank arrays
   and term lists from the first phase.
 - `AtomArrays` holds every atom of the system (`n_owned` equals its size):
   in phase 1, and as the default for the CPU path, whose QM/MM and ML runs
   gain little from dividing the atoms and much from having all of them.
 - The CPU MM kernels work on option D's workspace from the first version:
-  section 2's packed, sorted layout, one region of space per rank. It is
+  D2.2's packed, sorted layout, one region of space per rank. It is
   internal to the CPU MM force provider, so nothing outside the MM kernels
   depends on it; a plain kernel on `AtomArrays` stays as the reference. The
-  benchmark of section 2 chooses its variant (records or clusters), not
+  benchmark of D2.2 chooses its variant (records or clusters), not
   whether to have it.
 - The GPU MM kernels keep the whole system on the device in their own
   layout and their own spatial order.
@@ -2655,7 +2708,7 @@ the LAMMPS developer guide, "Partitioning"
   `rebuild_local_terms`, for the cases in the previous subsection. Option C
   remains possible later for the shared data alone.
 
-## 14. Private members and accessors, or public data?
+## D2.14 Private members and accessors, or public data?
 
 **The decision:** do the data structures keep their members private, with a
 getter and setter for each, or are they plain structs with public members?
@@ -2690,7 +2743,7 @@ private:
 - Four functions to say "two numbers", giving exactly the access a public
   member gives.
 - Blocks structured bindings, aggregate initialization (`BondType{300.0,
-  1.09}`), compiler-written `operator==`, and the member visitor of section 12.
+  1.09}`), compiler-written `operator==`, and the member visitor of D2.12.
 
 **Performance**
 - None in an optimized build: trivial getters are inlined.
@@ -2765,10 +2818,10 @@ one changes the suggestions that depend on it.
 
 - **A CPU implementation first**, in double precision, with several GPUs and
   nodes added later; multi-node domain decomposition is the scale target
-  (operator, 2026-11-30). Sections 2 and 13 depend on it: they keep room for
+  (operator, 2026-11-30). D2.2 and D2.13 depend on it: they keep room for
   divided atoms and a GPU layout from the start.
 - **Parallelism starts with MPI**, across nodes, later with domain
-  decomposition. Section 13 keeps room for it; the parallelization page
+  decomposition. D2.13 keeps room for it; the parallelization page
   ([page 3](03-parallelization.md)) decides how the ranks communicate.
 - **GPU builds keep the work on the GPU.** Whatever can run on the GPU runs
   there. The state stays on the device between steps, and the host copy is
@@ -2776,36 +2829,36 @@ one changes the suggestions that depend on it.
   for a checkpoint.
 - **The topology is read once and QM and ML regions are fixed at setup.**
   Rank 0 reads the input and sends it to the other ranks; nothing in it
-  changes during the run. Section 5 builds the MM Hamiltonian parameters once
-  because of it, and the objects of section 12 are broadcast once, at setup.
-- **The engine places link atoms** (section 9), so they are particles of the
+  changes during the run. D2.5 builds the MM Hamiltonian parameters once
+  because of it, and the objects of D2.12 are broadcast once, at setup.
+- **The engine places link atoms** (D2.9), so they are particles of the
   engine's data, the same for every QM plugin.
 
 ## Tentative design
 
-The suggested choices of sections 1–14, added up. The design is this
+The suggested choices of D2.1–D2.14, added up. The design is this
 combination of options; a different option in any row changes the parts of
 the listing that cite its section.
 
-| Section | Question | Suggested option |
+| Decision | Question | Suggested option |
 |---|---|---|
-| [1](#1-what-a-system-is) | What a system is | C: topology, Hamiltonian and state |
-| [2](#2-coordinates-velocities-and-forces) | Coordinates, velocities and forces in memory | C: interleaved in the state, plus a packed, spatially sorted copy in the CPU MM kernels (variant C1 or C2 by benchmark) |
-| [3](#3-topology-and-parameters) | How the topology is organized | C: one vector per term, each entry a small struct |
-| [4](#4-control-variables-what-λ-is) | What λ is | B: named control variables, declared by the Hamiltonian, valued in the state |
-| [5](#5-where-the-parameters-actually-used-live) | Where the parameters actually used live | C: parameter builders write the MM Hamiltonian parameters, stored in the Hamiltonian |
-| [6](#6-how-parameter-builders-work-together) | How parameter builders work together | A: parameter builders annotate; one compile step writes the parameters |
-| [7](#7-end-states-that-differ-in-atoms) | End states that differ in atoms | B: every end state of the graph in one topology (A as its one-edge case) |
-| [8](#8-parameter-interpolated-end-states-piti) | PITI | B: a parameter path in the Hamiltonian, a parameter view in the state |
-| [9](#9-particles-that-qmmm-adds-or-treats-differently) | Particles QM/MM adds or treats differently | a checklist, no options |
-| [10](#10-several-systems-per-rank-and-replicas) | Several systems per rank, and replicas | B: a group holds a list of systems, which share what they can |
-| [11](#11-what-an-evaluation-produces-and-two-evaluation-slots) | What an evaluation produces | B: two slots per state, the committed one and a trial |
-| [12](#12-broadcasting-with-mpi) | Broadcasting objects with MPI | B: list the members once; generic code packs, sends and unpacks (with the section's pointer rules) |
-| [13](#13-atom-indices-when-the-atoms-are-divided-among-ranks) | Atom indices when the atoms are divided | B's data model with every atom held, and D for the CPU MM kernels |
-| [14](#14-private-members-and-accessors-or-public-data) | Private members or public data | B: public data for passive structs, private members only where there is an invariant |
+| [D2.1](#d21-what-a-system-is) | What a system is | C: topology, Hamiltonian and state |
+| [D2.2](#d22-coordinates-velocities-and-forces) | Coordinates, velocities and forces in memory | C: interleaved in the state, plus a packed, spatially sorted copy in the CPU MM kernels (variant C1 or C2 by benchmark) |
+| [D2.3](#d23-topology-and-parameters) | How the topology is organized | C: one vector per term, each entry a small struct |
+| [D2.4](#d24-control-variables-what-λ-is) | What λ is | B: named control variables, declared by the Hamiltonian, valued in the state |
+| [D2.5](#d25-where-the-parameters-actually-used-live) | Where the parameters actually used live | C: parameter builders write the MM Hamiltonian parameters, stored in the Hamiltonian |
+| [D2.6](#d26-how-parameter-builders-work-together) | How parameter builders work together | A: parameter builders annotate; one compile step writes the parameters |
+| [D2.7](#d27-end-states-that-differ-in-atoms) | End states that differ in atoms | B: every end state of the graph in one topology (A as its one-edge case) |
+| [D2.8](#d28-parameter-interpolated-end-states-piti) | PITI | B: a parameter path in the Hamiltonian, a parameter view in the state |
+| [D2.9](#d29-particles-that-qmmm-adds-or-treats-differently) | Particles QM/MM adds or treats differently | a checklist, no options |
+| [D2.10](#d210-several-systems-per-rank-and-replicas) | Several systems per rank, and replicas | B: a group holds a list of systems, which share what they can |
+| [D2.11](#d211-what-an-evaluation-produces-and-two-evaluation-slots) | What an evaluation produces | B: two slots per state, the committed one and a trial |
+| [D2.12](#d212-broadcasting-with-mpi) | Broadcasting objects with MPI | B: list the members once; generic code packs, sends and unpacks (with the section's pointer rules) |
+| [D2.13](#d213-atom-indices-when-the-atoms-are-divided-among-ranks) | Atom indices when the atoms are divided | B's data model with every atom held, and D for the CPU MM kernels |
+| [D2.14](#d214-private-members-and-accessors-or-public-data) | Private members or public data | B: public data for passive structs, private members only where there is an invariant |
 
-For example, option A in section 2 removes the CPU MM kernels' working copy
-below, and option A in section 10 leaves one system per group.
+For example, option A in D2.2 removes the CPU MM kernels' working copy
+below, and option A in D2.10 leaves one system per group.
 
 This is the design the later
 pages adopt; when one of them needs a change here, it changes this section
@@ -2832,16 +2885,16 @@ flowchart TB
 
 ```cpp
 using AtomId             = std::int32_t;    // a particle's index in the topology (global id)
-using LocalIdx           = std::int32_t;    // a slot in one rank's local arrays (section 13)
-using ControlId          = std::uint16_t;   // index into Hamiltonian::controls (section 4)
-using ParameterBuilderId = std::uint8_t;    // index into Hamiltonian::parameter_builders (section 6)
+using LocalIdx           = std::int32_t;    // a slot in one rank's local arrays (D2.13)
+using ControlId          = std::uint16_t;   // index into Hamiltonian::controls (D2.4)
+using ParameterBuilderId = std::uint8_t;    // index into Hamiltonian::parameter_builders (D2.6)
 
 struct Box { std::array<double, 9> h; };   // cell vectors a, b, c as columns; triclinic
 
 struct State; struct Evaluation; struct ForceProviderUse;   // defined below
 ```
 
-### The topology: the input as read (sections 1, 3, 9)
+### The topology: the input as read (D2.1, D2.3, D2.9)
 
 ```cpp
 struct Bond         { AtomId i, j;       int type; };   // E = k (r - r0)²,           k in kcal/mol/Å²
@@ -2880,12 +2933,12 @@ struct Topology {
     std::vector<Selection>   selections;                       // "ligand", "QM water", each ligand of a graph
     Box                      box_as_read;                      // the starting box; the live box is in the state
 
-    template <class F> void visit_members(F&& f);              // section 12: THE list of members
+    template <class F> void visit_members(F&& f);              // D2.12: THE list of members
     bool operator==(const Topology&) const = default;
 };
 ```
 
-### Annotations, parameter builders and the MM Hamiltonian parameters (sections 5, 6, 8)
+### Annotations, parameter builders and the MM Hamiltonian parameters (D2.5, D2.6, D2.8)
 
 ```cpp
 struct Tag    { ParameterBuilderId by; std::uint16_t what; };   // "parameter builder 1: replaced by QM region 0"
@@ -2895,7 +2948,7 @@ struct ChargeSet { ParameterBuilderId by; std::string name; std::vector<double> 
 struct Override  { ParameterBuilderId by; TermKind kind; std::size_t term; ParameterValues values; };
 struct PairRule  { ParameterBuilderId by; PairRuleKind kind; std::size_t selection;
                    ControlId var = 0; };                // out of the shared list; softcore pairs read control value var
-struct ParameterPath;                                   // section 8: p0, p1, rule, control variable
+struct ParameterPath;                                   // D2.8: p0, p1, rule, control variable
 
 struct Annotations {                                    // in the topology's index space; nothing resized
     std::vector<TagSet> bond_tags, angle_tags, dihedral_tags, pair14_tags;   // one per topology term
@@ -2937,13 +2990,13 @@ struct MmParameters {                                   // the MM Hamiltonian pa
 MmParameters compile(const Topology&, const Annotations&);   // the compile step; detects conflicts
 ```
 
-### Force providers, weights and the Hamiltonian (sections 1, 4, 5, 9)
+### Force providers, weights and the Hamiltonian (D2.1, D2.4, D2.5, D2.9)
 
 ```cpp
 struct ControlVariable { std::string name; double initial = 0.0; };
 
 enum class WeightKind : std::uint8_t { Constant, OneMinus, Linear };
-struct Weight {                                         // w = c, c·(1 − λ) or c·λ (section 4)
+struct Weight {                                         // w = c, c·(1 − λ) or c·λ (D2.4)
     WeightKind kind = WeightKind::Constant; ControlId var = 0; double c = 1.0;
     double value(std::span<const double> control) const;        // w at the control values
     double derivative(std::span<const double> control) const;   // ∂w/∂c[var]
@@ -2977,7 +3030,7 @@ struct Hamiltonian {
     std::vector<std::unique_ptr<ParameterBuilder>> parameter_builders; // the recipe (broadcast)
     std::shared_ptr<const MmParameters>            mm;                 // their output (compiled on every rank)
     std::vector<ForceProviderUse>                  force_providers;
-    std::vector<std::unique_ptr<Restraint>>        restraints;         // read control variables (section 4)
+    std::vector<std::unique_ptr<Restraint>>        restraints;         // read control variables (D2.4)
     std::vector<QmMmCoupling>                      couplings;
     std::vector<ControlVariable>                   controls;           // declared here; valued in the state
     ConstraintSettings                             constraints;        // which constraints apply: the integrators page
@@ -2986,16 +3039,16 @@ struct Hamiltonian {
 };
 
 void evaluate(const Hamiltonian&, const State&, Request, Evaluation&);
-    // the engine's evaluation loop: weights, forces, the chain rule into dU_dc (section 4)
+    // the engine's evaluation loop: weights, forces, the chain rule into dU_dc (D2.4)
 ```
 
-### The state, its atom arrays and its evaluations (sections 2, 4, 8, 11, 13)
+### The state, its atom arrays and its evaluations (D2.2, D2.4, D2.8, D2.11, D2.13)
 
 ```cpp
-struct AtomArrays {                                     // the atoms of one system this rank holds (section 13)
+struct AtomArrays {                                     // the atoms of one system this rank holds (D2.13)
     std::vector<AtomId> global_id;                      // every atom, or owned first, then ghosts
     std::size_t         n_owned = 0;                    // every atom held and owned: global_id[i] == i
-    std::vector<double> xyz;                            // 3 per held atom: x0 y0 z0 x1 ... (section 2)
+    std::vector<double> xyz;                            // 3 per held atom: x0 y0 z0 x1 ... (D2.2)
     std::vector<double> vel;                            // 3 per owned atom
 };
 
@@ -3014,24 +3067,24 @@ struct State {
     Box        box;
     double     temperature = 300.0, time = 0.0;         // target temperature (K), time (ps)
     std::vector<double> control;                        // one value per Hamiltonian::controls
-    std::array<Evaluation, 2> eval;                     // [committed, trial] (section 11)
+    std::array<Evaluation, 2> eval;                     // [committed, trial] (D2.11)
     int committed = 0;
 
     // derived: rebuilt on each rank, never sent
-    LocalTerms    terms;                                // local copies of the term blocks (section 13)
-    ParameterView params;                               // PITI (section 8); else the Hamiltonian's tables
+    LocalTerms    terms;                                // local copies of the term blocks (D2.13)
+    ParameterView params;                               // PITI (D2.8); else the Hamiltonian's tables
     NeighborList  nlist;                                // the neighbor-list page
 };
 ```
 
-### The CPU MM kernels' working copy (sections 2, 13)
+### The CPU MM kernels' working copy (D2.2, D2.13)
 
 Private to the CPU MM force provider: derived from the state, never sent,
 never seen outside the MM kernels. Both variants are listed because the
-benchmark of section 2 chooses between them.
+benchmark of D2.2 chooses between them.
 
 ```cpp
-using Slot = std::uint32_t;                             // a position in the working copy (section 2)
+using Slot = std::uint32_t;                             // a position in the working copy (D2.2)
 constexpr Slot kNoSlot = ~Slot{0};                      // an atom this rank does not compute
 
 struct SortedOrder {                                    // rebuilt with the neighbor list
@@ -3040,8 +3093,8 @@ struct SortedOrder {                                    // rebuilt with the neig
 };
 
 // Variant C1: 32-byte records per atom (the Google AI example)
-struct alignas(32) PackedAtom  { double x, y, z, q; };              // or x, y, z + LJ type (section 2)
-struct alignas(32) PackedForce { double fx, fy, fz, pad; };
+struct alignas(32) PackedAtom  { double x, y, z, q; };              // or x, y, z + LJ type (D2.2)
+struct alignas(32) PackedForce { double fx, fy, fz, phi; };          // phi: potential; E_elec = ½ Σ q φ (D2.2)
 struct PackedAtoms {
     std::vector<PackedAtom>   atom;
     std::vector<std::int32_t> lj_type;
@@ -3051,7 +3104,7 @@ struct PackedAtoms {
 // Variant C2: GROMACS-style clusters of W atoms, SoA inside each cluster
 constexpr int W = 4;                                    // the SIMD width in doubles
 struct alignas(64) Cluster      { std::array<double, W> x, y, z, q; };   // 128 bytes
-struct alignas(64) ClusterForce { std::array<double, W> fx, fy, fz; };
+struct alignas(64) ClusterForce { std::array<double, W> fx, fy, fz, phi; };
 struct ClusterPair              { std::uint32_t i, j, mask; };       // mask: W*W atom pairs that count
 struct Clusters {
     std::vector<Cluster>                     cluster;
@@ -3060,7 +3113,7 @@ struct Clusters {
     std::vector<ClusterPair>                 pairs;
 };
 
-class MmWorkspace {                                     // one per system on this rank (section 13, option D)
+class MmWorkspace {                                     // one per system on this rank (D2.13, option D)
 public:
     void rebuild(const AtomArrays& atoms, const Box& box, const Communicator& task);
     void gather(std::span<const double> xyz);           // every step: state -> working copy
@@ -3074,7 +3127,7 @@ private:
 };
 ```
 
-### Systems, groups and the run (sections 1, 10)
+### Systems, groups and the run (D2.1, D2.10)
 
 ```cpp
 struct System {
@@ -3085,7 +3138,7 @@ struct System {
 
 struct Group {
     std::string name;
-    std::vector<System> systems;                        // several per rank (section 10)
+    std::vector<System> systems;                        // several per rank (D2.10)
     // its communicator and tasks: page 3's tentative design
 };
 
@@ -3150,4 +3203,4 @@ The rows of page 1's use-case table, and the members each one uses:
 - [Page 9, QM and ML regions](09-qm-ml-regions.md): regions are selections
   in the topology; what a region replaces is a parameter builder's output.
 - GPU builds: the GPU side picks its own buffer layouts and converts at upload
-  and download, like option C of section 2.
+  and download, like option C of D2.2.
