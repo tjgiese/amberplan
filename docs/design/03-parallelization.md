@@ -160,7 +160,7 @@ Who talks to whom, and how often:
 |---------|------|-----------|
 | rank 0 and the other ranks | the input: topologies, Hamiltonians, states ([D3.4](#d34-what-each-rank-receives)) | once, at setup |
 | the ranks of one task | forces summed (every atom on every rank, [D3.5](#d35-dividing-one-systems-mm-work-among-the-ranks-of-its-task)), or ghost coordinates and forces (domain decomposition, [D3.6](#d36-domain-decomposition-in-outline)) | every step |
-| the tasks of one group | nothing for the coordinates, which every rank holds (D2.13), so each rank of a QM task builds its plugin's request itself ([D3.8](#d38-what-the-qm-ml-and-other-plugin-force-providers-receive)); the QM task's energy and forces go to the MM task (what exactly: the energy and plugin page, [page 5](05-plugins-mpi-and-library-versions.md)) | every step |
+| the tasks of one group | the plugin's request: built from their own copy by the ranks that are also in the MM task (D2.13), and broadcast to the plugin's other ranks, whose coordinates the integrator does not update ([D3.8](#d38-what-the-qm-ml-and-other-plugin-force-providers-receive)); the QM task's energy and forces go back to the MM task (what exactly: the energy and plugin page, [page 5](05-plugins-mpi-and-library-versions.md)) | every step |
 | the group leaders | the labels or the states of an exchange (D3.10) | every few hundred steps |
 
 Threads inside a rank are not part of the first design (parallelism starts
@@ -184,10 +184,65 @@ What the kinds of simulation need, from page 1's "Parallel" column:
 
 ## D3.1 Dividing the ranks into groups
 
-**The decision:** how are the job's ranks divided among the groups?
+**The decision:** groups may get different numbers of ranks; where and in
+what form does the user say how many?
 
-All three options use an MPI communicator per group, made by splitting the
-job's communicator. The design wraps each communicator in a small
+In sander and pmemd terms, this asks how the ranks are divided among the
+lines of a groupfile. Today both divide them evenly: each line gets the same
+number of ranks (pmemd can also take a processor map file, `-gpes`; see
+"How other MD packages do it" below). Equal division is wrong whenever the
+groups differ in cost. For example, a job runs the 11 λ windows of a ligand
+change in water (about 2,500 atoms) side by side with the 11 windows of the
+same change in the protein complex (about 40,000 atoms), one group per
+window. Giving each water window 2 ranks and each complex window 16 uses 198
+ranks well; equal groups give every window 9, too many for water and too
+few for the complex. So the new engine lets each group have its own size,
+keeps equal division as the default when nothing is given, and this section
+asks how the sizes are written.
+
+**Groups and tasks are two different divisions.** A group runs its own
+systems for the whole run, at the same time as the other groups run theirs.
+So a rank belongs to exactly one group: the groups of a job never overlap,
+and their sizes add up to the job's rank count. Overlap happens one level
+down, between the **tasks** inside one group
+([D3.2](#d32-dividing-a-groups-ranks-among-tasks),
+[D3.3](#d33-tasks-that-share-ranks)). The layout in which the QM plugin
+uses all of a group's ranks and the MM force provider a subset of the same
+ranks is D3.3's option B, its suggested choice. During the short MM part,
+the ranks that only run QM wait. During the long QM evaluation, no rank is
+held back for MM alone.
+
+```mermaid
+flowchart TB
+    J["the job's ranks"] --> GA & GB
+    GA["group A: one system<br/>(its own ranks, for the whole run)"]
+    GB["group B: another system<br/>(its own ranks, at the same time)"]
+    GA --> TQ["task 'qm': all of group A's ranks"]
+    GA --> TM["task 'mm': some of the same ranks<br/>(tasks may overlap: D3.3)"]
+```
+
+A run with one system, as most QM/MM runs are, has one group holding all
+the job's ranks, and this section's question does not arise. It matters
+when a job runs several systems side by side, such as λ windows or
+replicas, and they cost different amounts. Several systems can also share
+all of one group's ranks instead, stepped one after another
+([D2.10](02-data-structures.md#d210-several-systems-per-rank-and-replicas)).
+
+**What is settled already.** A new JSON input format replaces mdin, with a
+converter from mdin (operator, 2026-11-30;
+[page 4](04-files-input-python.md)). Groupfiles are read through that
+converter, so existing inputs keep working (page 1 lists "the groupfile
+converter" for phase 2): groupfiles remain only as an old input to convert,
+and the new format describes the systems, their Hamiltonians and the groups
+in one input. A groupfile line has no size, so the converter writes equal
+sizes, or pmemd's processor map when one is given. The operator's earliest
+description put the rank layout in the input: "the input json-like data
+structure should also apply a mapping between models and MPI processes"
+(the prompts in `docs/sources/`).
+
+However the sizes are written, the groups are made the same way: an MPI
+communicator per group, split from the job's communicator, with groups as
+contiguous ranges of ranks. The design wraps each communicator in a small
 [class](CPP_WORDS.md#struct-and-class) that frees it when it goes away
 ([RAII](CPP_WORDS.md#raii)) and that can be handed on but not copied (a
 [move-only type](CPP_WORDS.md#move-only-type)):
@@ -220,55 +275,108 @@ A group's systems are stepped one after another on all the group's ranks
 Systems that should run side by side, each on its own ranks, go in separate
 groups.
 
-### Option A: equal groups (the groupfile default)
+The options differ in where the sizes are written and in what form. None
+of them changes the speed of the run: the sizes are fixed at start-up, and
+the same sizes run the same way however they were written. So "Performance"
+below is about setup and about the cost of a wrong size.
 
-The job's ranks are divided evenly among the groups.
+### Option A: an exact size per group, in the input file
 
-```cpp
-// sander's and pmemd's default: the rank count must be a multiple of the group count.
-if (world.size() % n_groups != 0)
-    throw SetupError("the number of ranks is not a multiple of the number of groups");
-const int per_group = world.size() / n_groups;
-Communicator group = world.split(world.rank() / per_group, world.rank());
+```json
+"groups": [
+  { "name": "water-0",   "size": 2,  "systems": ["water-l0"] },
+  { "name": "complex-0", "size": 16, "systems": ["complex-l0"] }
+]
 ```
 
+At start-up the sizes must add up to the job's rank count, or the run stops
+with a message naming both numbers.
+
 **Benefits**
-- Nothing to specify.
+- One file describes the whole run, as the operator's first description
+  asked.
+- What runs is exactly what is written: easy to check.
 
 **Limitations**
-- Wrong whenever the groups differ in cost: an MM system next to a QM/MM one.
+- The same study on another machine, or with another rank count, needs an
+  edited input.
 
 **Performance**
-- Cheap groups finish each step and wait for the expensive one at every
-  exchange.
+- A wrong size wastes ranks for the whole run; the message at start-up
+  catches only sizes that do not add up.
 
-### Option B: a size per group, given in the input
+### Option B: a separate layout file, named on the command line
 
-```cpp
-Communicator split_into_groups(const RunPlan& plan, const Communicator& world) {
-    int color = 0, first = 0;
-    for (int g = 0; g < static_cast<int>(plan.groups.size()); ++g) {
-        if (world.rank() < first + plan.groups[g].size) { color = g; break; }
-        first += plan.groups[g].size;
-    }
-    return world.split(color, world.rank());           // groups are contiguous rank ranges
-}
+```text
+# layout.txt: one line per group, matched to the input's group names
+water-0     2
+complex-0  16
 ```
 
-At start-up the group sizes must add up to the job's rank count, or the run
-stops with a message naming both numbers.
+As pmemd's `-gpes` processor map is: the input file holds the science, the
+layout file the machine-dependent part.
 
 **Benefits**
-- Ranks match cost: 128 for the QM/MM system, 4 for five MM λ windows.
+- The input stays the same on every machine; only the small layout file
+  changes.
 
 **Limitations**
-- The user must know roughly what each group costs.
+- A run needs two files, and they must agree on the groups' names.
+- A layout file written for one input does not fit another.
 
 **Performance**
-- Ranks go where the work is. Idle time depends on how well the groups are
-  balanced.
+- As option A.
 
-### Option C: sizes chosen automatically from estimated costs
+### Option C: on the command line
+
+```bash
+mpirun -np 198 engine run.json --group-sizes 2x11,16x11
+```
+
+As GROMACS's `-multidir` and LAMMPS's `-partition` are given.
+
+**Benefits**
+- Nothing to edit for a different machine: the job script carries the
+  layout next to its rank count.
+
+**Limitations**
+- Readable for a few groups; error-prone for 22, and the order must match
+  the input's groups.
+
+**Performance**
+- As option A.
+
+### Option D: a weight per group, in the input file
+
+```json
+"groups": [
+  { "name": "water-0",   "weight": 1, "systems": ["water-l0"] },
+  { "name": "complex-0", "weight": 8, "systems": ["complex-l0"] },
+  { "name": "qmmm",      "size": 128, "systems": ["qmmm"] }
+]
+```
+
+Each group's weight is its share of the ranks. At start-up the weights are
+scaled to the ranks left after the groups with an exact size, and rounded so
+that the sizes add up (2 and 16 on 198 ranks, 1 and 8 on 99); the sizes used
+are printed. A weight that scales to less than one rank stops the run with
+a message. A group that must have an exact count is given a size, as in
+option A. No weights and no sizes means equal weights: equal division.
+
+**Benefits**
+- One input, and it runs unchanged on any rank count.
+- The user still states what each group costs, which is the point of
+  letting sizes differ.
+
+**Limitations**
+- The sizes are not written anywhere until the run prints them.
+- Rounding can give two groups of equal weight sizes that differ by one
+  rank.
+
+**Performance**
+- As option A, with the sizes scaled to each machine instead of edited.
+
+### Option E: sizes chosen automatically from estimated costs
 
 ```cpp
 // Sizes from a cost model: the estimated cost of one step of each group.
@@ -294,36 +402,60 @@ for (std::size_t g = 0; g < plan.groups.size(); ++g)
 
 - **GROMACS:** `mdrun -multidir` runs n simulations, each in its own
   directory; started on x ranks, with x a multiple of n, it gives each
-  simulation x/n ranks (option A).
+  simulation x/n ranks: equal division, chosen on the command line.
 - **LAMMPS:** `-partition` splits the processes into partitions, and "each
   partition runs its own simulation". Partitions may differ in size:
   `-partition 8x2 4 5` makes eight partitions of 2 processes, one of 4 and
-  one of 5, and the sizes must add up to the number of processes (option B).
+  one of 5, and the sizes must add up to the number of processes (option C:
+  sizes on the command line).
 - **sander:** `-ng` and a groupfile run several groups; the rank count must
   be a multiple of the number of groups, or sander stops with "the number
   of processors is not a multiple of the number of groups"
   (`AmberTools/src/sander/multisander.F90`, whose header lists different
-  group sizes as a to-do item). Option A.
+  group sizes as a to-do item). Equal division, with nothing to write.
 - **pmemd:** the same rule by default (`src/pmemd/src/multipmemd.F90`
   checks `mod(worldsize, numgroups)`). With `-gpes <file>`, a processor map
   file lists the ranks of each group, one line per group, so groups can
   differ in size; ranks left over go to the last group when its line is
   blank (`get_cmdline.F90`; `assign_communicator` in `multipmemd.F90`). That
   is option B, with lists of ranks instead of sizes.
+- **The operator's unpublished sander.** The operator modified a copy of
+  sander for their own research: it connects sander to an ab initio QM/MM
+  program of their own and adds group options. The code was never
+  released, so what is said about it on this page comes from reading it.
+  A groupfile line may carry `-gsize N`, the group's ranks, and
+  `-gmmsize M`, how many of them run sander's MM; the rest of the group's
+  ranks are seen only by the QM program. Lines without `-gsize` share the
+  remaining ranks equally; `-gmmsize` defaults to the group's size and is
+  capped by it. The sizes must add up to the job's rank count, or the run
+  stops naming both numbers, and a table of every group's total and MM
+  ranks is printed. That is option A, written on the input line, with
+  option D's rule for the groups left without a size (equal weights).
 
-The contrast: GROMACS and sander divide the ranks evenly, as option A does.
-LAMMPS and pmemd's processor map already let groups differ in size; option B
-is the same idea in its simplest form, a size per group and contiguous
-ranges of ranks. None of the three chooses sizes for the user (option C).
+The contrast: GROMACS and sander divide the ranks evenly. LAMMPS and pmemd's
+processor map let groups differ in size, and both keep the layout out of
+the physics input: LAMMPS on the command line (option C), pmemd in a
+separate map file (option B). None of them chooses sizes for the user
+(option E). Option D keeps the layout in the input, as the operator's first
+description asked, but in a form that does not depend on the machine. The
+operator's unpublished sander already combined exact sizes with equal shares
+of the rest; option D generalizes the shares to weights.
 
 Sources: [GROMACS mdrun features](https://manual.gromacs.org/current/user-guide/mdrun-features.html);
 [LAMMPS command-line options](https://docs.lammps.org/Run_options.html).
 
-### Suggested choice: option B; option C perhaps later as a helper that suggests sizes
+### Suggested choice: option D, with option A's exact sizes allowed; option E perhaps later, as a helper that suggests weights
 
-**Why:** the user knows the cost of an ab initio QM region far better than any
-model we could ship. Explicit sizes are predictable and easy to check, and
-equal sizes (option A) are one way of filling them in.
+**Why:** one input describes the whole run, as the operator's first
+description asked, and it still runs unchanged on a machine with a different
+rank count, which is why the other packages keep the layout out of their
+inputs. The user, who knows the cost of an ab initio QM region far better
+than any model we could ship, states the costs as weights; an exact size
+remains possible where a group must have a given count, and equal division
+is what no weights mean. Groupfiles are read only through the converter,
+which writes equal weights (or pmemd's map, as exact sizes). The tasks'
+rank ranges inside a group ([D3.2](#d32-dividing-a-groups-ranks-among-tasks))
+raise the same question, and the same answer would apply to them.
 
 ## D3.2 Dividing a group's ranks among tasks
 
@@ -531,6 +663,21 @@ for (std::size_t t = 0; t < group_plan.tasks.size(); ++t)
 
 ### How other MD packages do it
 
+- **The operator's unpublished sander** (described in
+  [D3.1](#d31-dividing-the-ranks-into-groups)) ran exactly the layout of
+  option B: `-gmmsize M` makes the group's first M ranks sander's MM
+  communicator, and the QM program runs on all of the group's ranks. The
+  ranks outside the MM communicator wait in a loop for a broadcast from the
+  group's rank 0. Each step it sends a short message (the calculation type,
+  the QM and MM atom counts, the step) and then the QM coordinates and
+  charges and the MM coordinates and charges; all the group's ranks then run
+  the SCF together. At the end, rank 0 broadcasts a stop message. The
+  operator's reason for the split (2026-12-07): sander itself crashed with
+  segmentation faults on some computers when its communicator was too
+  large, so `-gmmsize` was set to the number of cores on one node and
+  `-gsize` to the number of ranks wanted for the QM calculation. The
+  overlap gave the QM program more ranks without enlarging sander's MM
+  communicator.
 - **sander** runs QM and MM on the same ranks, one after the other, on one
   communicator (`AmberTools/src/sqm/qmmm_module.F90`; D3.2): one task
   holding both force providers.
@@ -1213,6 +1360,20 @@ GroupPlan g{ .name = "mm-to-qmmm", .size = 72,
   trajectories" (`runmd.F90`). That is option B, with both of its costs: a
   message of 3n numbers every step, and two copies of one trajectory that
   must be kept together.
+- **The operator's unpublished sander** (described in
+  [D3.1](#d31-dividing-the-ranks-into-groups)) used groups to form linear
+  combinations of Hamiltonians, U = c₁ U₁ + c₂ U₂ + c₃ U₃ + …, one group per
+  term. Each group's input sets its coefficient. Every force evaluation,
+  each group multiplies its forces, its virial and every energy term by its
+  coefficient. Then the sander ranks of all the groups add them with one
+  `MPI_Allreduce`. So every group's ranks receive the same combined force
+  on all atoms, a sum of 3n numbers over the groups, and the output lists
+  each group's energy. The operator used it for
+  XPOL-like cluster calculations, where the energy is a combination of
+  fragments' energies, and for linear MM → QM/MM changes (two groups, with
+  coefficients 1 − λ and λ). That is option B for any number of groups and
+  any coefficients, with one sum over all the groups in place of sander's
+  exchange between two leaders.
 - **pmemd** runs thermodynamic integration in one run on one set of ranks,
   with no second group: one prmtop holds both end states, each atom is
   marked as common or as belonging to the region of end state 1 or 2
@@ -1226,9 +1387,25 @@ GroupPlan g{ .name = "mm-to-qmmm", .size = 72,
 
 The contrast: sander's two-group TI is option B, and its source shows the
 price: the full force exchange every step and the periodic resynchronization
-of the coordinates. pmemd and GROMACS keep both end states in one
+of the coordinates. The operator's unpublished sander generalized option B
+to n groups and any coefficients, with the same price: a sum of 3n numbers over
+all the groups every step. pmemd and GROMACS keep both end states in one
 simulation, as option A does; option A extends that to an end state that
 needs a QM plugin, through tasks.
+
+The same linear combination fits this design without groups (a suggestion,
+for discussion). A combination of energies of one set of
+coordinates is one Hamiltonian whose force providers carry constant weights
+c_i (page 2's `Weight::constant`,
+[D2.4](02-data-structures.md#d24-control-variables-what-λ-is)), placed on
+tasks in one group. With option C's subtractive form, each term is
+U_i = U₀ − U_removed,i + U_QM,i, so
+
+U = Σ c_i U_i = (Σ c_i) U₀ + Σ c_i (U_QM,i − U_removed,i):
+
+the plain MM energy is computed once, with weight Σ c_i, and each term adds
+only its region's correction, with weight c_i. In the operator's
+unpublished sander each group computed its own copy of the MM energy.
 
 Sources: [GROMACS topology file formats](https://manual.gromacs.org/current/reference-manual/topologies/topology-file-formats.html),
 [free-energy implementation](https://manual.gromacs.org/current/reference-manual/special/free-energy-implementation.html).
@@ -1340,10 +1517,16 @@ what the plugin computes with, in the plugin's own order:
   route: more point charges (the surface layer) or the ambient-potential
   grid.
 
-Each rank of the plugin's task builds the same request from the coordinates
-it holds. Every rank holds every atom (D2.13), so this is a copy in memory
-with no messages, whether the plugin shares the MM ranks or has ranks of its
-own. The results come back in the request's layout and are added into the
+The ranks of the plugin's task that are also in the MM task build the
+request from the coordinates they hold: every rank holds every atom (D2.13),
+so for them it is a copy in memory. A rank that runs only the plugin (ranks
+8–127 when MM runs on ranks 0–7, D3.3) does not integrate, so its copy of
+the coordinates is not current. It receives the request instead, by a
+broadcast from the MM task's rank 0 each step, as the operator's unpublished
+sander did (see "How other MD packages do it" in
+[D3.3](#d33-tasks-that-share-ranks)). The other way, summing the forces over
+the whole group so that every rank integrates, would send 3n numbers to
+every rank each step instead of the request. The results come back in the request's layout and are added into the
 full-size force array by global id. The one input that comes from divided
 work is the long-range potential: PME computes it over the MM task's ranks,
 and it is summed over the task
@@ -1364,7 +1547,8 @@ struct PluginResult {
     std::vector<double> force, embed_force;         // the request's layouts
 };
 
-// Every step, on every rank of the plugin's task: copies only, no messages (D2.13).
+// Every step, on the plugin's ranks that are also in the MM task: copies only (D2.13).
+// The plugin's other ranks receive r by a broadcast from the MM task's rank 0.
 void fill(PluginRequest& r, const Fragment& f, const State& s, std::span<const double> q) {
     copy_xyz_by_id(s.atoms.xyz, r.atoms, r.xyz);    // local index = global id
     make_whole(r.xyz, s.box);                       // one piece across the periodic boundary
@@ -1403,8 +1587,10 @@ add_by_id(res.embed_force, r.embed, eval.force, w);
 **Performance**
 - The copy is small: a QM region of 100 atoms with 3,000 embedding charges
   is about 100 KB, negligible next to the QM step.
-- No messages on the CPU path. Under domain decomposition, a gather of the
-  request's atoms only, far less than option A's 3n doubles.
+- On the CPU path, a broadcast of the request each step to the plugin's
+  ranks outside the MM task, and none when the plugin runs on MM ranks only.
+  Under domain decomposition, a gather of the request's atoms, far less than
+  option A's 3n doubles.
 - A model on a GPU uploads only its own atoms.
 
 ### Option C: each rank's piece; the plugin works like an MM kernel
@@ -1513,7 +1699,9 @@ piece.add_forces(eval.force);       // ghost forces too (+=); then the sum over 
 The contrast: sander and GROMACS both give the QM code the whole region in
 one piece. GROMACS, which divides its atoms, pays for that with a sum over
 a whole-system array every step; sander, with every atom on every rank,
-builds its copy with no messages, as option B would. Only LAMMPS's ML pair
+builds its copy with no messages, as option B would. The operator's
+unpublished sander, whose QM program used more ranks than its MM, broadcast
+the request from the group's rank 0 every step. Only LAMMPS's ML pair
 styles divide a plugin's work along the ranks' regions (option C), and only
 for models with a finite reach.
 
@@ -1531,8 +1719,9 @@ whole molecule, a neighborhood and the embedding field alike, because each
 is a list of global ids rather than a piece of a rank's region. It fits
 page 2's suggestion
 ([D2.13](02-data-structures.md#d213-atom-indices-when-the-atoms-are-divided-among-ranks)):
-with every atom on every rank, the request is a copy in memory with no
-messages, and the `MmWorkspace` stays with the MM kernels. The request also
+with every atom on every rank, the request is a copy in memory on the MM
+task's ranks and one broadcast to the plugin's other ranks, and the
+`MmWorkspace` stays with the MM kernels. The request also
 survives domain decomposition, where only its filling changes. Option C
 stays in view, as a capability a plugin declares, for local ML potentials
 over most of the system once domain decomposition is built
@@ -2032,7 +2221,7 @@ the listing that cite its section.
 
 | Decision | Question | Suggested option |
 |---|---|---|
-| [D3.1](#d31-dividing-the-ranks-into-groups) | Dividing the ranks into groups | B: a size per group, given in the input (C perhaps later, as a helper that suggests sizes) |
+| [D3.1](#d31-dividing-the-ranks-into-groups) | Dividing the ranks into groups | D: a weight per group in the input file, or an exact size (A); E perhaps later, as a helper that suggests weights |
 | [D3.2](#d32-dividing-a-groups-ranks-among-tasks) | Dividing a group's ranks among tasks | B: tasks with virtual rank ranges inside the group |
 | [D3.3](#d33-tasks-that-share-ranks) | Tasks that share ranks | B: tasks may overlap, and shared ranks run them in input order; disjoint tasks as the converter's default; MM and QM may share one task and one communicator |
 | [D3.4](#d34-what-each-rank-receives) | What each rank receives | B: rank 0 reads; each group receives what its systems use |
@@ -2084,12 +2273,14 @@ struct TaskPlan {
 
 struct GroupPlan {
     std::string name;
-    int size = 1;                                   // ranks (D3.1); the sizes add up to the job's rank count
+    int size = 0;                                   // ranks (D3.1), when given exactly (option A); the sizes add up
+                                                    // to the job's rank count
+    double weight = 0;                              // or a share of the ranks (D3.1, option D), scaled at start-up
     std::vector<TaskPlan> tasks;                    // input order = the order shared ranks run them (D3.3);
                                                     // one task over all ranks when the input names none
     std::vector<std::uint32_t> systems;             // indices into RunPlan::systems (D2.10)
     std::vector<std::uint32_t> extra_hamiltonians;  // what its exchanges may bring (D3.4, D3.10)
-    template <class F> void visit_members(F&& f) { f(name); f(size); f(tasks); f(systems); f(extra_hamiltonians); }
+    template <class F> void visit_members(F&& f) { f(name); f(size); f(weight); f(tasks); f(systems); f(extra_hamiltonians); }
 };
 
 struct SystemPlan {
@@ -2159,7 +2350,7 @@ Run setup(const Communicator& world, const std::string& input) {
     Run run;
     if (world.rank() == 0) run.plan = read_run_plan(input);       // the inputs page
     broadcast(run.plan, world.handle(), 0);                       // D2.12
-    check_group_sizes(run.plan, world.size());                    // D3.1: the sizes add up
+    resolve_group_sizes(run.plan, world.size());                  // D3.1: weights scaled, the sizes add up
     run.group.index = group_of(run.plan, world.rank());
     run.group.comm  = world.split(static_cast<int>(run.group.index), world.rank());
     for (const TaskPlan& t : run.plan.groups[run.group.index].tasks)   // D3.2, D3.3
