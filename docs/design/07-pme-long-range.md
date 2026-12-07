@@ -24,7 +24,7 @@ when QM regions are present.
   first.
 - [D2.5](02-data-structures.md#d25-where-the-parameters-actually-used-live):
   two charge sets (U₀ and U₁ of an MM → QM/MM change) in one pass.
-- [Page 3](03-parallelization.md), sections 5 and 6: the reciprocal part
+- Page 3, [D3.5](03-parallelization.md#d35-dividing-one-systems-mm-work-among-the-ranks-of-its-task) and [D3.6](03-parallelization.md#d36-domain-decomposition-in-outline): the reciprocal part
   divided among the ranks, then a distributed grid and FFT.
 - Ideas from the [example code](../examples/GoogleAI_QMMMexample/README.md):
   one screening-kernel interface for PME and for Ewald summation with

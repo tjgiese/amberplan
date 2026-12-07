@@ -20,3 +20,15 @@ decisions get a label. The operator answered:
 ## On the packed 32-byte records (page 2, D2.2 variant C1)
 
 > amberplan: one idea for the packed 32 byte structure is x,y,z,q where q is the charge, and the force arrays are fx,fy,fz,p where p is the electrostatic potential. Then the total electrostatic energy is sum_a qa*pa/2.
+
+## On rebuilding a self-contained local subsystem (page 2, D2.2 and D2.13)
+
+> amberplan: the datastructure pace (page) says that one of the existing programs will effectively compile the the parameters and other details for each rank. That makes me wonder: is there any design strategy where, at each nonbond list rebuild, the spatial decomposition rebuilds both the owned coordinates and the owned parameters that it needs? To make it, like, a self-contained subsystem? I'm not sure if the same data structure would be used for that if there's some way to "compile" an optimized data structure. Do you have any thoughts about that? Maybe that's a silly idea. I'm sure there's overhead associated with it.
+
+Then, naming the passage meant:
+
+> I guess I was referring to "GROMACS joins everything before the run: gmx grompp reads the topology (.top), the coordinates (.gro or .pdb) and the run parameters (.mdp) and writes one binary run input file (.tpr), "the sole input file for the MD program". The topology, the parameters and the state are separated inside the program, not in the files."
+
+Then, on what the compiled subsystem is for:
+
+> amberplan: I would have thought that the compiled local subsystem would only be used for the MM and nonbondlist kernels, whereas the QM/MM, ML, and other plugins would likely need some other data structure to pass through the plugin interface, because the external calculations likely can't be separated by the domain decomposition "ownership" rules. I don't know what the proper way to do that is, but that's part of what page 3 is supposed to be discussing (the parallelization and how that affects the design).

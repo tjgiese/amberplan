@@ -1,42 +1,52 @@
 # 3. Parallelization: groups, tasks and the division of work
 
 > **Draft (2026-12-05), written for development step 1** (see
-> [page 1, the development order](01-scope-and-roadmap.md#how-the-design-pages-follow-these-steps)).
-> Written from the outline agreed with the operator
+> [page 1, the development order](01-scope-and-roadmap.md#how-the-design-pages-follow-these-steps));
+> **brought into the current page form 2026-12-07.** Written from the
+> outline discussed with the operator
 > ([drafts/03-parallelization-outline.md](drafts/03-parallelization-outline.md)).
 > It gathers the MPI sections of [old page 4](earlier/old-04-input-file-format.md)
 > (sections 7–8) and of [page 5](05-plugins-mpi-and-library-versions.md)
 > (sections 3, 7 and 8), and adds what no page discussed yet. It ends with
 > the [tentative design](#tentative-design) that the later pages adopt.
 >
-> **Decided:**
-> - Multi-node domain decomposition (MPI across nodes) is the scale target.
->   The CPU version comes first, with GPUs and more nodes added later
->   (operator, 2026-11-30).
-> - Parallelism starts with MPI: "We will use MPI to start with" (operator,
->   2026-12-01).
+> **Discussion material, not decisions.** The suggested choices below are
+> proposals for the planners to discuss; none is approved. The
+> [starting assumptions](#starting-assumptions-for-discussion) they rest on
+> are listed after the sections, and the
+> [tentative design](#tentative-design) names the option suggested for each
+> question. Each section compares its question with how GROMACS, LAMMPS and
+> sander/pmemd handle it: sander and pmemd as checked in the Amber source,
+> GROMACS and LAMMPS as checked in their online documentation. Not compared
+> yet: LAMMPS in [D3.7](#d37-work-shared-by-an-mm--qmmm-pair), and how GROMACS hands its ranks to a QM program
+> in [D3.8](#d38-handing-a-tasks-communicator-to-a-force-provider) (its documentation does not say).
 
-1. [Dividing the ranks into groups](#1-dividing-the-ranks-into-groups)
-2. [Dividing a group's ranks among tasks](#2-dividing-a-groups-ranks-among-tasks)
-3. [Tasks that share ranks](#3-tasks-that-share-ranks)
-4. [What each rank receives](#4-what-each-rank-receives)
-5. [Dividing one system's MM work among the ranks of its task](#5-dividing-one-systems-mm-work-among-the-ranks-of-its-task)
-6. [Domain decomposition, in outline](#6-domain-decomposition-in-outline)
-7. [Work shared by an MM → QM/MM pair](#7-work-shared-by-an-mm--qmmm-pair)
-8. [Handing a task's communicator to a force provider](#8-handing-a-tasks-communicator-to-a-force-provider)
-9. [Exchanges between groups](#9-exchanges-between-groups)
-10. [Sums over ranks, and reproducibility](#10-sums-over-ranks-and-reproducibility)
+1. [D3.1 Dividing the ranks into groups](#d31-dividing-the-ranks-into-groups)
+2. [D3.2 Dividing a group's ranks among tasks](#d32-dividing-a-groups-ranks-among-tasks)
+3. [D3.3 Tasks that share ranks](#d33-tasks-that-share-ranks)
+4. [D3.4 What each rank receives](#d34-what-each-rank-receives)
+5. [D3.5 Dividing one system's MM work among the ranks of its task](#d35-dividing-one-systems-mm-work-among-the-ranks-of-its-task)
+6. [D3.6 Domain decomposition, in outline](#d36-domain-decomposition-in-outline)
+   (an outline, no options)
+7. [D3.7 Work shared by an MM → QM/MM pair](#d37-work-shared-by-an-mm--qmmm-pair)
+8. [D3.8 Handing a task's communicator to a force provider](#d38-handing-a-tasks-communicator-to-a-force-provider)
+9. [D3.9 Exchanges between groups](#d39-exchanges-between-groups)
+10. [D3.10 Sums over ranks, and reproducibility](#d310-sums-over-ranks-and-reproducibility)
 
-Then the [tentative design](#tentative-design): the structures above in one
+Then the [starting assumptions](#starting-assumptions-for-discussion) the
+suggestions rest on, and the [tentative design](#tentative-design): the
+suggested option of each question, and the structures they give in one
 listing.
 
-Each option has **Benefits**, **Limitations** and **Performance** lists, and
-each decision ends with a **suggested choice** for discussion. Code samples
-are modern C++ (C++20): data in standard [containers](CPP_WORDS.md#container),
+Each question has a label D<page>.<number>: D3.5 is the fifth question on
+this page. Each option has **Benefits**, **Limitations** and **Performance**
+lists, and each decision ends with a **suggested choice** for discussion.
+Code samples are modern C++ (C++20): data in standard
+[containers](CPP_WORDS.md#container),
 [owning pointers](CPP_WORDS.md#owning-pointer) (smart pointers),
 [raw pointers](CPP_WORDS.md#raw-pointer) and [handles](CPP_WORDS.md#handle)
 only at the MPI and plugin C interfaces, and no manual allocation (`new`).
-The samples in sections 1–10 are illustrations, simplified to show one idea.
+The samples in D3.1–D3.10 are illustrations, simplified to show one idea.
 The tentative design at the bottom is the exception: it is proposed code,
 complete enough for the later pages to build on.
 
@@ -48,60 +58,85 @@ complete enough for the later pages to build on.
 [raw pointer](CPP_WORDS.md#raw-pointer), [reference](CPP_WORDS.md#reference),
 [serialization](CPP_WORDS.md#serialization), [span](CPP_WORDS.md#span),
 [struct and class](CPP_WORDS.md#struct-and-class),
-[template](CPP_WORDS.md#template).
+[template](CPP_WORDS.md#template), [view](CPP_WORDS.md#view).
 
 ## Introduction
 
-### Adopted from earlier pages
-
-- **[Page 1](01-scope-and-roadmap.md):** the phase order, whose first phase
-  already includes the MPI broadcast and groups; the acceptance test, whose
-  item 3 asks that the same run on different numbers of ranks agree within
-  tolerance, so phase 1 already runs one system on several ranks; and the
-  use-case table's "Parallel" column, which this page's tentative design must
-  serve.
-- **[Page 2's tentative design](02-data-structures.md#tentative-design):**
-  - a run holds groups, and a group holds one or more systems (section 10);
-  - every system points to a shared, read-only topology and Hamiltonian, and
-    owns its state;
+**Adopted from earlier pages:**
+- [Page 1](01-scope-and-roadmap.md): the phase order
+  ([D1.1](01-scope-and-roadmap.md#d11-the-phase-order), the phase order),
+  whose first phase already includes the MPI broadcast and groups; the
+  acceptance test
+  ([D1.2](01-scope-and-roadmap.md#d12-the-first-milestones-acceptance-test),
+  the first milestone's acceptance test), whose item 3 asks that the same
+  run on different numbers of ranks agree within tolerance, so phase 1
+  already runs one system on several ranks; and the use-case table's
+  "Parallel" column
+  ([D1.3](01-scope-and-roadmap.md#d13-the-development-order-inside-the-first-phases),
+  the development order), which this page's tentative design must serve.
+- [Page 2's tentative design](02-data-structures.md#tentative-design):
+  - a run holds groups, and a group holds one or more systems
+    ([D2.10](02-data-structures.md#d210-several-systems-per-rank-and-replicas),
+    several systems per rank);
+  - every system points to a shared, read-only topology and Hamiltonian,
+    and owns its state
+    ([D2.1](02-data-structures.md#d21-what-a-system-is), what a system is);
   - how an object is sent with MPI, and what is never sent but built on each
-    rank (section 12);
-  - global atom ids in the shared data, with local indices and local term
-    lists derived on each rank, and the identity mapping first (section 13);
+    rank ([D2.12](02-data-structures.md#d212-broadcasting-with-mpi),
+    broadcasting with MPI);
+  - global atom ids in the shared data; `AtomArrays`, which holds every atom
+    of the system on every rank; and `MmWorkspace`, the CPU MM kernels'
+    packed, spatially sorted copy of one region of space per rank
+    ([D2.13](02-data-structures.md#d213-atom-indices-when-the-atoms-are-divided-among-ranks),
+    atom indices when the atoms are divided among ranks, and
+    [D2.2](02-data-structures.md#d22-coordinates-velocities-and-forces),
+    coordinates, velocities and forces in memory);
   - `ForceProviderUse::task`, the name of the task that runs a force
-    provider. This page defines what a task is.
+    provider. This page says what a task is.
 
-### What this page decides
+### What this page is about
 
 A run in this design is one or more systems: λ windows, replicas, a QM/MM
 system next to an MM reference. Each system has a Hamiltonian made of force
-providers (the MM kernels, a QM plugin, an ML plugin). This page decides how
-the MPI ranks of one job are divided among the systems and among the force
-providers, what each rank receives at setup, and how the work of one system
-is divided among several ranks.
+providers (the MM kernels, a QM plugin, an ML plugin;
+[page 2 explains the word](02-data-structures.md#two-kinds-of-components-parameter-builders-and-force-providers)). This page asks how the MPI ranks of one job are divided among the
+systems and among the force providers, what each rank receives at setup, and
+how the work of one system is divided among several ranks.
 
-sander and pmemd give one answer to all of this. Each line of a groupfile is
-one system on its own set of ranks, the sets have equal sizes, and every rank
-of a set computes every part of its system. That answer stops working when a
-run mixes a cheap system with an expensive one, when an MM calculation that
-scales to 32 ranks shares a system with a QM region that can use hundreds, or
-when twelve λ windows should run on a node with four cores.
+sander and pmemd give one answer to most of this. Each line of a groupfile
+is one system on its own set of ranks, and every rank of a set computes
+every part of its system, QM/MM included. By default the sets have equal
+sizes (sander requires it; pmemd can also take a list of ranks per group,
+[D3.1](#d31-dividing-the-ranks-into-groups)). That answer stops working
+when a run mixes a cheap system with an expensive one, when an MM
+calculation that scales to 32 ranks shares a system with an ab initio QM
+region that can use hundreds, or when twelve λ windows should run on a node
+with four cores.
 
-Two words of this design describe the answer:
+Two words of this design describe the answer.
 
 **Group.** A set of ranks with its own MPI communicator that steps one or
 more systems together. Every rank belongs to exactly one group. Groups run
-side by side and talk to each other only for exchanges (section 9). Closest
-in sander and pmemd: the ranks that run one line of a groupfile, except that
-a group can hold several systems (D2.10).
+side by side and talk to each other only for exchanges
+([D3.9](#d39-exchanges-between-groups)). Rank 0 of a group is its
+**leader**. Closest in sander and pmemd: the ranks that run one line of a
+groupfile, except that a group can hold several systems (D2.10).
 
-**Task.** A part of a group's ranks, with its own communicator, that runs some
-of the group's force providers. For example, in a QM/MM group of 128 ranks,
-task "mm" may be ranks 0–7 and run the MM force provider, while task "qm" is
-ranks 8–127 and runs the QM plugin. Every force provider names its task. A
-group with one task over all its ranks is the plain case. Closest in sander:
-none. An external QM program called through sander's file interface runs as a
-separate job, which is the nearest thing.
+**Task.** A part of a group's ranks, with its own communicator, that runs
+some of the group's force providers, one after the other. Every force
+provider names its task. The plain case is one task over all the group's
+ranks that runs every force provider: in QM/MM, the MM force provider and
+the QM plugin then use the same ranks and one communicator, one after the
+other. A QM task does not need ranks of its own. Tasks are there for the
+runs in which one force provider should use fewer ranks, or other ranks,
+than another. For example, in a QM/MM group of 128 ranks, task "mm" may be
+ranks 0–7 and run the MM force provider, while task "qm" runs the QM plugin
+on all 128 ranks (the two tasks overlap,
+[D3.3](#d33-tasks-that-share-ranks)) or on ranks 8–127 (they are
+disjoint). Closest in sander and pmemd: sander runs its built-in QM/MM on
+the communicator of its MM part, which is the plain case; pmemd gives the
+reciprocal part of PME to a subset of its ranks, chosen by the program
+([D3.2](#d32-dividing-a-groups-ranks-among-tasks) has the details).
 
 ```mermaid
 flowchart TB
@@ -110,23 +145,24 @@ flowchart TB
     G2["group 'qmmm': 128 ranks<br/>1 system"]
     G1 --> T1["task 'mm': ranks 0–3<br/>the MM force provider,<br/>for each system in turn"]
     G2 --> T2["task 'mm': ranks 0–7<br/>the MM force provider"]
-    G2 --> T3["task 'qm': ranks 8–127<br/>the QM plugin"]
-    T2 --> W["one system's MM work divided among ranks 0–7:<br/>replicated data first (section 5),<br/>domain decomposition later (section 6)"]
-    L["leaders: rank 0 of each group"] -.->|"exchanges (section 9)"| G1 & G2
+    G2 --> T3["task 'qm': ranks 0–127<br/>(or 8–127)<br/>the QM plugin"]
+    T2 --> W["one system's MM work divided among ranks 0–7:<br/>every atom on every rank, one region per rank (D3.5);<br/>domain decomposition later (D3.6)"]
+    L["leaders: rank 0 of each group"] -.->|"exchanges (D3.9)"| G1 & G2
 ```
 
 Who talks to whom, and how often:
 
 | Between | What | How often |
 |---------|------|-----------|
-| rank 0 and the other ranks | the input: topologies, Hamiltonians, states (section 4) | once, at setup |
-| the ranks of one task | forces summed (replicated data, section 5) or ghost coordinates and forces (domain decomposition, section 6) | every step |
-| the tasks of one group | coordinates to the QM task; its energy and forces back (what exactly: the energy and plugin page) | every step |
-| the group leaders | the labels or the states of an exchange (section 9) | every few hundred steps |
+| rank 0 and the other ranks | the input: topologies, Hamiltonians, states ([D3.4](#d34-what-each-rank-receives)) | once, at setup |
+| the ranks of one task | forces summed (every atom on every rank, [D3.5](#d35-dividing-one-systems-mm-work-among-the-ranks-of-its-task)), or ghost coordinates and forces (domain decomposition, [D3.6](#d36-domain-decomposition-in-outline)) | every step |
+| the tasks of one group | nothing for the coordinates, which every rank holds (D2.13); the QM task's energy and forces go to the MM task (what exactly: the energy and plugin page, [page 5](05-plugins-mpi-and-library-versions.md)) | every step |
+| the group leaders | the labels or the states of an exchange (D3.9) | every few hundred steps |
 
-Threads inside a rank are not part of the first design (MPI first, as
-decided). The data structures keep room for them: there is no global mutable
-state, and every evaluation accumulates into its own force array.
+Threads inside a rank are not part of the first design (parallelism starts
+with MPI, a [starting assumption](#starting-assumptions-for-discussion)).
+The data structures keep room for them: there is no global mutable state,
+and every evaluation adds into its own force array.
 
 What the kinds of simulation need, from page 1's "Parallel" column:
 - plain MM: the broadcast, and domain decomposition later;
@@ -134,19 +170,21 @@ What the kinds of simulation need, from page 1's "Parallel" column:
 - alchemical changes and PITI: λ windows in groups; the PITI parameter view
   rebuilt on each rank;
 - replica exchange and nonequilibrium switching: exchanges between groups;
-- QM/MM, ML/MM and several QM regions: a QM or ML task with its own ranks,
-  one per region;
+- QM/MM, ML/MM and several QM regions: a QM or ML force provider per region,
+  on all of the group's ranks or on a task of its own (it needs no ranks of
+  its own: D3.3);
 - MM → QM/MM: the same ranks for U₀ and U₁, or two groups building the lists
-  in tandem (section 7).
+  in tandem ([D3.7](#d37-work-shared-by-an-mm--qmmm-pair)).
 
-## 1. Dividing the ranks into groups
+## D3.1 Dividing the ranks into groups
 
 **The decision:** how are the job's ranks divided among the groups?
 
 All three options use an MPI communicator per group, made by splitting the
-job's communicator. The design wraps each communicator in a small class that
-frees it when it goes away ([RAII](CPP_WORDS.md#raii)) and that can be handed
-on but not copied (a [move-only type](CPP_WORDS.md#move-only-type)):
+job's communicator. The design wraps each communicator in a small
+[class](CPP_WORDS.md#struct-and-class) that frees it when it goes away
+([RAII](CPP_WORDS.md#raii)) and that can be handed on but not copied (a
+[move-only type](CPP_WORDS.md#move-only-type)):
 
 ```cpp
 class Communicator {                                    // owns one MPI communicator
@@ -172,12 +210,21 @@ private:
 ```
 
 A group's systems are stepped one after another on all the group's ranks
-(D2.10). Systems that should run side by side, each on its own
-ranks, go in separate groups.
+([D2.10](02-data-structures.md#d210-several-systems-per-rank-and-replicas)).
+Systems that should run side by side, each on its own ranks, go in separate
+groups.
 
-### Option A: equal groups (pmemd's rule)
+### Option A: equal groups (the groupfile default)
 
 The job's ranks are divided evenly among the groups.
+
+```cpp
+// sander's and pmemd's default: the rank count must be a multiple of the group count.
+if (world.size() % n_groups != 0)
+    throw SetupError("the number of ranks is not a multiple of the number of groups");
+const int per_group = world.size() / n_groups;
+Communicator group = world.split(world.rank() / per_group, world.rank());
+```
 
 **Benefits**
 - Nothing to specify.
@@ -217,6 +264,16 @@ stops with a message naming both numbers.
 
 ### Option C: sizes chosen automatically from estimated costs
 
+```cpp
+// Sizes from a cost model: the estimated cost of one step of each group.
+std::vector<double> cost;
+for (const GroupPlan& g : plan.groups) cost.push_back(estimate_step_cost(g));   // the hard part
+const double total = std::accumulate(cost.begin(), cost.end(), 0.0);
+for (std::size_t g = 0; g < plan.groups.size(); ++g)
+    plan.groups[g].size = std::max(1, static_cast<int>(world.size() * cost[g] / total));
+// ... then adjust the sizes so that they add up to world.size()
+```
+
 **Benefits**
 - No tuning by the user.
 
@@ -227,23 +284,60 @@ stops with a message naming both numbers.
 **Performance**
 - Only as good as the cost model.
 
+### How other MD packages do it
+
+- **GROMACS:** `mdrun -multidir` runs n simulations, each in its own
+  directory; started on x ranks, with x a multiple of n, it gives each
+  simulation x/n ranks (option A).
+- **LAMMPS:** `-partition` splits the processes into partitions, and "each
+  partition runs its own simulation". Partitions may differ in size:
+  `-partition 8x2 4 5` makes eight partitions of 2 processes, one of 4 and
+  one of 5, and the sizes must add up to the number of processes (option B).
+- **sander:** `-ng` and a groupfile run several groups; the rank count must
+  be a multiple of the number of groups, or sander stops with "the number
+  of processors is not a multiple of the number of groups"
+  (`AmberTools/src/sander/multisander.F90`, whose header lists different
+  group sizes as a to-do item). Option A.
+- **pmemd:** the same rule by default (`src/pmemd/src/multipmemd.F90`
+  checks `mod(worldsize, numgroups)`). With `-gpes <file>`, a processor map
+  file lists the ranks of each group, one line per group, so groups can
+  differ in size; ranks left over go to the last group when its line is
+  blank (`get_cmdline.F90`; `assign_communicator` in `multipmemd.F90`). That
+  is option B, with lists of ranks instead of sizes.
+
+The contrast: GROMACS and sander divide the ranks evenly, as option A does.
+LAMMPS and pmemd's processor map already let groups differ in size; option B
+is the same idea in its simplest form, a size per group and contiguous
+ranges of ranks. None of the three chooses sizes for the user (option C).
+
+Sources: [GROMACS mdrun features](https://manual.gromacs.org/current/user-guide/mdrun-features.html);
+[LAMMPS command-line options](https://docs.lammps.org/Run_options.html).
+
 ### Suggested choice: option B; option C perhaps later as a helper that suggests sizes
 
 **Why:** the user knows the cost of an ab initio QM region far better than any
 model we could ship. Explicit sizes are predictable and easy to check, and
 equal sizes (option A) are one way of filling them in.
 
-## 2. Dividing a group's ranks among tasks
+## D3.2 Dividing a group's ranks among tasks
 
 **The decision:** inside one group, can different ranks run different force
 providers of the Hamiltonian?
 
 This matters most in QM/MM. MM for a solvated protein may scale to about 32
 ranks, while an ab initio QM region in the same system can use hundreds. If
-every rank of the group runs every force provider, one of them runs at the
-wrong scale.
+every rank of the group runs every force provider, one of them may run at
+the wrong scale. (For a semiempirical QM region, which uses few ranks, the
+plain case of one task often suits both.)
 
 ### Option A: every rank of the group runs every force provider
+
+```cpp
+// Every rank of the group calls every force provider in turn, on the group's communicator.
+for (const ForceProviderUse& u : system.hamiltonian->force_providers)
+    u.force_provider->evaluate(system.state, Request::EnergyAndForces, eval,
+                               u.weight.value(system.state.control));
+```
 
 **Benefits**
 - One communicator per group.
@@ -253,7 +347,7 @@ wrong scale.
 
 **Performance**
 - With 200 ranks the MM part spends most of its time communicating. With 32,
-  the QM part runs several times slower than it could.
+  an ab initio QM part runs several times slower than it could.
 
 ### Option B: tasks with virtual rank ranges inside the group
 
@@ -282,10 +376,13 @@ Communicator split_into_tasks(const GroupPlan& g, const Communicator& group) {
 }
 ```
 
-Each step the tasks' results meet on the group's communicator. The QM task
-sends its energy and the forces on the QM and link atoms to the MM task, which
-adds everything up and integrates. What exactly crosses, and in which form, is
-the energy and plugin page's question.
+(This split gives each rank one task, the disjoint case;
+[D3.3](#d33-tasks-that-share-ranks) splits once per task so that tasks can
+overlap.) Each step the tasks' results meet on the group's communicator. The
+QM task sends its energy and its forces (on the QM and link atoms, and on
+the MM atoms that feel the QM region) to the MM task, which adds everything
+up and integrates. What exactly crosses, and in which form, is the energy
+and plugin page's question ([page 5](05-plugins-mpi-and-library-versions.md)).
 
 **Benefits**
 - Each force provider runs at the rank count it scales to.
@@ -298,8 +395,46 @@ the energy and plugin page's question.
 **Performance**
 - The QM task gets the ranks it can use, and the MM task doesn't waste ranks
   on communication.
-- MM and QM forces come from the same coordinates, so the two tasks run at the
-  same time. A step then takes as long as the slower task, not the sum.
+- MM and QM forces come from the same coordinates. When the tasks are
+  disjoint, they run at the same time, and a step takes as long as the
+  slower task, not the sum.
+
+### How other MD packages do it
+
+- **GROMACS** can select "some ranks ... to do only the PME mesh
+  calculation", while the other ranks, the particle-particle (PP) ranks,
+  "do all the rest of the work"; coordinates and forces then travel between
+  PP and PME ranks. By default it dedicates PME ranks only when a run has
+  at least 12 threads, and then about a quarter of the ranks (`-npme` sets
+  the number). That is option B for one fixed pair of tasks.
+- **LAMMPS:** `run_style verlet/split` runs the KSpace part (its PME and
+  similar long-range solvers) on a second partition and everything else on
+  the first; the first must be as large as the second or an integer
+  multiple of it, and 3 times larger is "typically" a good choice. Option B,
+  for the long-range part.
+- **sander** runs its built-in QM/MM on the communicator of its MM part:
+  "For regular QMMM MD simulations this will be the same size as commsander
+  and have the same members", with a note that a smaller QM communicator
+  would be possible in theory (`AmberTools/src/sqm/qmmm_module.F90`, shared
+  by sander). That is option A. sander also has a `-nrecip` option that
+  gives the reciprocal part of PME its own ranks, but only in builds with
+  `EWGRPS` defined, which no build file in the tree sets
+  (`AmberTools/src/sander/ew_setup.F90`, `mdfil.F90`).
+- **pmemd** gives the reciprocal-space FFT work to a subset of its ranks,
+  sized from a measured workload (`recip_numtasks`, `i_do_recip`;
+  `src/pmemd/src/loadbal.F90`, `pme_slab_fft.F90`). These ranks also
+  compute direct-space forces, so the subset overlaps the rest
+  ([D3.3](#d33-tasks-that-share-ranks)).
+
+The contrast: the three MM codes each split off one particular part, the
+reciprocal sum of PME, and the code decides the split. Option B makes the
+split general: any force provider names a task, and the input sets the
+ranges. sander's QM/MM is option A, and it is the plain case of option B
+(one task over all ranks).
+
+Sources: [GROMACS mdrun performance](https://manual.gromacs.org/current/user-guide/mdrun-performance.html),
+[domain decomposition](https://manual.gromacs.org/current/reference-manual/algorithms/parallelization-domain-decomp.html);
+[LAMMPS run_style](https://docs.lammps.org/run_style.html).
 
 ### Suggested choice: option B, tasks with virtual rank ranges
 
@@ -308,13 +443,22 @@ share a system without one of them running at the wrong scale. A group with
 one task over all its ranks is exactly option A, so the plain case costs
 nothing.
 
-## 3. Tasks that share ranks
+## D3.3 Tasks that share ranks
 
 **The decision:** may a rank belong to more than one task, and if so, how do
 the tasks share it?
 
-In the layout originally asked for, the MM task and a QM task overlap, and
-every rank that belongs to both must run them in the same order:
+Under either option below, the MM force provider and a QM plugin can share
+one communicator by belonging to the same task, which then runs them one
+after the other. That is the plain case, and it is what sander does today.
+This section is about different tasks that share ranks.
+
+The operator's first description of the layout (in the prompts collected in
+`docs/sources/`) had the MM part on the first 8 ranks and a QM/MM plugin on
+all 128, with several plugins whose ranks overlap running one after the
+other, and any of them allowed to overlap the MM part. The QM task then
+needs no ranks of its own, and every rank that belongs to both tasks must
+run them in the same order:
 
 ```mermaid
 flowchart TB
@@ -331,7 +475,7 @@ flowchart TB
 ### Option A: tasks are disjoint
 
 Each rank belongs to exactly one task: one split of the group with one color
-per rank (section 2's code).
+per rank ([D3.2](#d32-dividing-a-groups-ranks-among-tasks)'s code).
 
 **Benefits**
 - Simple; no scheduling question.
@@ -361,8 +505,8 @@ for (std::size_t t = 0; t < group_plan.tasks.size(); ++t)
 ```
 
 **Benefits**
-- The original layout works: MM on ranks 0–7, QM on ranks 0–127, a second QM
-  plugin on ranks 0–63 running after the first on the shared ranks.
+- The layout first described works: MM on ranks 0–7, QM on ranks 0–127, a
+  second QM plugin on ranks 0–63 running after the first on the shared ranks.
 - Disjoint tasks (option A) are a special case of the same code.
 
 **Limitations**
@@ -379,27 +523,56 @@ for (std::size_t t = 0; t < group_plan.tasks.size(); ++t)
   extra MM time is a small price for not reserving idle ranks. When they are
   similar, disjoint tasks are faster.
 
+### How other MD packages do it
+
+- **sander** runs QM and MM on the same ranks, one after the other, on one
+  communicator (`AmberTools/src/sqm/qmmm_module.F90`; D3.2): one task
+  holding both force providers.
+- **pmemd**: the ranks that do PME's reciprocal work also compute
+  direct-space forces (D3.2). When it divides the atoms at constant
+  pressure, it avoids giving extra atoms to ranks with reciprocal work: "We
+  do not overflow to tasks with a recip force workload if we have a choice"
+  (`divide_atoms` in
+  `src/pmemd/src/parallel.F90`). Overlapping tasks, with the overlap
+  balanced by the program.
+- **GROMACS**'s separate PME ranks do only the PME mesh, and **LAMMPS**'s
+  `verlet/split` puts KSpace on its own partition (D3.2): disjoint tasks
+  (option A).
+
+The contrast: GROMACS and LAMMPS keep their tasks disjoint; pmemd overlaps
+them and balances the load itself; sander overlaps QM and MM completely.
+Option B allows each of these layouts from the input. None of the packages
+has several overlapping tasks named in the input, run in a fixed order; that
+rule is what option B adds to keep the collective calls matched.
+
 ### Suggested choice: option B, with disjoint tasks as the default the converter writes
 
-**Why:** it is the layout originally asked for, and it costs only an ordering
-rule that the engine enforces itself. Users choose overlap when ranks are
-scarce and disjoint tasks when time matters, with the same input format. The
-split becomes one call per task instead of one per group. The fixed task
-order also keeps the sums in a fixed order, which section 10 needs.
+**Why:** it allows the layout first described, and it follows the
+operator's point that a QM task needs no ranks of its own. It costs only an
+ordering rule that the engine enforces itself. Users choose overlap when ranks are scarce and
+disjoint tasks when time matters, with the same input format. The converter
+from groupfiles ([page 4](04-files-input-python.md)) has no rank layout to
+translate, so its default is disjoint: for a sander QM/MM line, one task
+over all the group's ranks that runs the MM force provider and the QM plugin
+one after the other on one communicator, as sander does. The split becomes
+one call per task instead of one per group. The fixed task order also keeps
+the sums in a fixed order, which
+[D3.10](#d310-sums-over-ranks-and-reproducibility) needs.
 
-## 4. What each rank receives
+## D3.4 What each rank receives
 
 **The decision:** who reads the input files, and which ranks receive which
 objects?
 
-[D2.12](02-data-structures.md#d212-broadcasting-with-mpi) decided
-*how* an object is sent: each struct lists its members once, and two MPI calls
-send any object ([serialization](CPP_WORDS.md#serialization)). It also decided
-what is never sent: the MM Hamiltonian parameters are compiled on every rank,
-and views, neighbor lists and plugin instances are built on every rank. What
-is left open is *who* receives the rest. The run plan, which says which
-groups exist, how large they are and which systems each holds, is small and
-goes to every rank first. The question is the large objects: topologies,
+[D2.12](02-data-structures.md#d212-broadcasting-with-mpi) (broadcasting
+with MPI) suggests *how* an object is sent: each struct lists its members
+once, and two MPI calls send any object, packed into bytes
+([serialization](CPP_WORDS.md#serialization)). It also suggests what is
+never sent: the MM Hamiltonian parameters are compiled on every rank, and
+views, neighbor lists and plugin instances are built on every rank. What is
+left open is *who* receives the rest. The run plan, which says which groups
+exist, how large they are and which systems each holds, is small and goes to
+every rank first. The question is the large objects: topologies,
 Hamiltonians and states.
 
 ### Option A: rank 0 reads, and every rank receives everything
@@ -416,9 +589,10 @@ broadcast(run, world.handle(), 0);                      // page 2's two calls, o
 **Limitations**
 - Every rank holds every topology and every Hamiltonian, including those of
   other groups' systems. A run with a million-atom complex in one group and a
-  ligand in water in another gives the ligand's ranks about 150 MB each of a
-  topology they never use (the size estimate of D2.13); with 64
-  ranks per node, about 10 GB per node.
+  ligand in water in another gives each of the ligand's ranks a topology it
+  never uses, plus the MM Hamiltonian parameters compiled from it: a few
+  hundred MB per rank (the estimate of [D2.13](02-data-structures.md#d213-atom-indices-when-the-atoms-are-divided-among-ranks)); with 64 ranks per node, on the
+  order of 10 GB per node.
 
 **Performance**
 - One broadcast at setup; its time hardly matters. The memory is the cost.
@@ -427,8 +601,8 @@ broadcast(run, world.handle(), 0);                      // page 2's two calls, o
 
 Rank 0 packs, for each group, the topologies, Hamiltonians and states its
 systems use, each shared object once, plus the Hamiltonians its exchanges may
-bring (section 9). It sends each group's bytes to the group's leader, which
-broadcasts them inside its group.
+bring ([D3.9](#d39-exchanges-between-groups)). It sends each group's bytes
+to the group's leader, which broadcasts them inside its group.
 
 ```cpp
 std::vector<std::byte> bytes;
@@ -437,7 +611,7 @@ if (world.rank() == 0) {                                 // rank 0 is the leader
         send_bytes(pack_group(run, plan.groups[g]), leaders, /*to=*/g);
     bytes = pack_group(run, plan.groups[0]);
 } else if (group.rank() == 0) {
-    bytes = receive_bytes(leaders, /*from=*/0);          // the leaders' communicator (section 9)
+    bytes = receive_bytes(leaders, /*from=*/0);          // the leaders' communicator (D3.9)
 }
 broadcast_bytes(bytes, group);                           // the size, then the bytes
 unpack_group(bytes, run);                                // one shared_ptr per shared object
@@ -451,7 +625,7 @@ unpack_group(bytes, run);                                // one shared_ptr per s
 **Limitations**
 - The plan must list what each group may need. The systems name their
   topology and Hamiltonian already; exchanges of Hamiltonians between groups
-  add to the list (section 9).
+  add to the list (D3.9).
 - Two stages (rank 0 to the leaders, then inside each group) instead of one
   broadcast.
 
@@ -459,6 +633,15 @@ unpack_group(bytes, run);                                // one shared_ptr per s
 - Setup only. Memory per rank is that of its own group's systems.
 
 ### Option C: every rank reads the files itself
+
+```cpp
+// Every rank parses the files; a failure on any rank must stop all of them.
+int ok = 1;
+try { run = read_inputs(input_file); } catch (const InputError&) { ok = 0; }
+int all_ok = 0;
+MPI_Allreduce(&ok, &all_ok, 1, MPI_INT, MPI_MIN, world.handle());   // C interface
+if (all_ok == 0) stop_all("input error on at least one rank");     // reported once, by rank 0
+```
 
 **Benefits**
 - No broadcast of the input objects.
@@ -497,32 +680,78 @@ if (all_ok == 0)
 ```
 
 The plugin interface itself (what `try_create` calls) is on the energy and
-plugin page.
+plugin page ([page 5](05-plugins-mpi-and-library-versions.md)).
+
+### How other MD packages do it
+
+- **sander and pmemd:** each line of a groupfile names its own input files
+  (input, topology, coordinates). Rank 0 of each group reads its line's
+  files and broadcasts the data inside its group: sander's `startup` sends
+  "data needed by all nodes once at startup from master after master has
+  read in all data" on the group's communicator
+  (`AmberTools/src/sander/parallel.F90`); pmemd's group rank 0 runs
+  `master_setup` and the other ranks receive the data through the `bcast_*`
+  routines (`src/pmemd/src/pmemd.F90`, `pme_alltasks_setup.F90`).
+- **GROMACS:** with `-multidir`, each simulation has its own directory and
+  its own run input file.
+- **LAMMPS:** "All partitions execute the same input script"; a world-style
+  variable takes a different value on each partition, for example in a file
+  name.
+
+The contrast: in sander and pmemd every rank holds only its own group's
+system, as in option B, but each group's leader reads its own files rather
+than receiving them from rank 0. Option B keeps one reader, so that the
+input is parsed and checked once, while giving each rank the same memory as
+in sander and pmemd. GROMACS and LAMMPS also give each simulation its own
+input; who reads it inside a simulation is not described in the pages
+checked.
+
+Sources: [GROMACS mdrun features](https://manual.gromacs.org/current/user-guide/mdrun-features.html);
+[LAMMPS multi-replica simulations](https://docs.lammps.org/Howto_replica.html).
 
 ### Suggested choice: option B
 
 **Why:** memory per rank follows what the rank uses, with the same packing
 code as page 2. The cost is a list of what each group needs, which the plan
 mostly has already, because every system names its topology and Hamiltonian.
-Page 2's tentative design changes accordingly: a rank's `Run` holds only the
-objects its group uses (see the tentative design below).
+Page 2's tentative design already reflects it: a rank's `Run` holds only the
+objects its group uses (see the [tentative design](#tentative-design) below).
 
-## 5. Dividing one system's MM work among the ranks of its task
+## D3.5 Dividing one system's MM work among the ranks of its task
 
 **The decision:** when the MM task of a group has several ranks, how do they
 divide one system's MM work in phase 1?
 
-D2.13 decided the indices: the shared data uses global atom ids,
-and each rank derives local arrays and **local term lists**, the terms this
-rank computes, with their atoms as local slots. It also decided that the first
-implementation uses the **identity mapping**: every atom is local and owned,
-and its local slot equals its global id. What it left open is how several
-ranks share the work while the identity mapping holds.
+[D2.13](02-data-structures.md#d213-atom-indices-when-the-atoms-are-divided-among-ranks)
+(atom indices when the atoms are divided among ranks) suggests what a rank
+holds and which indices the kernels use:
+- the shared data (the topology and the MM Hamiltonian parameters) uses
+  global atom ids;
+- `AtomArrays` holds every atom of the system on every rank, in topology
+  order, so an atom's local index equals its global id (D2.13 calls this the
+  identity mapping);
+- the CPU MM kernels work on an `MmWorkspace`: a packed copy of the atoms in
+  one region of space per rank, plus the atoms within the cutoff of it,
+  sorted so that atoms close in space are close in memory
+  ([D2.2](02-data-structures.md#d22-coordinates-velocities-and-forces),
+  option C, and D2.13, option D). A plain kernel on `AtomArrays` stays as
+  the reference.
+
+What D2.13 leaves open is how many ranks share one system's MM work in
+phase 1, and how their partial forces come together.
 
 ### Option A: one rank per system in phase 1
 
 The MM task of every group has one rank. Parallelism comes only from groups,
 from several systems per group, and from tasks.
+
+```cpp
+// Phase 1 with one rank per system: every MM task has exactly one rank.
+for (const GroupPlan& g : plan.groups)
+    if (mm_task(g).count != 1)
+        throw SetupError("group '" + g.name + "': phase 1 runs each system's MM part on one rank");
+mm_kernels(ws);                         // the whole system on this rank; no sum over ranks
+```
 
 **Benefits**
 - The simplest; no sums over ranks inside a task.
@@ -536,52 +765,62 @@ from several systems per group, and from tasks.
 - No communication inside the MM task, but a 100,000-atom PME system on one
   core is slow.
 
-### Option B: replicated data: every rank holds every atom and computes a share of the terms
+### Option B: replicated data: every rank holds every atom and computes the MM work of its region
 
-Every rank of the task holds all coordinates (the identity mapping), and
-computes its share: a slice of each local term list, and the pairs of its
-share of the atoms. The forces are then summed over the task, so every rank
-has the total force on every atom, and every rank integrates every atom in
-the same way, which keeps the copies identical. sander's parallel MM works
-this way.
-
-The share is chosen where page 2 already selects "the terms this rank
-computes": in `rebuild_local_terms`. Under the identity mapping it keeps a
-slice of each term block; under domain decomposition (section 6) it will keep
-the terms the rank owns. The kernels loop over whatever they are given.
+"Replicated data" is the usual name for this scheme. Every rank of the task
+holds all coordinates (D2.13). The CPU MM force provider gives each rank a
+region of space. The rank's `MmWorkspace` gathers the atoms of that region
+and the atoms around it, the kernels compute the pairs and bonded terms of
+the region, and the forces are added back into the full-size force array.
+The forces are then summed over the task, so every rank has the total force
+on every atom, and every rank integrates every atom in the same way, which
+keeps the copies identical. The plain reference kernel divides the same work
+more simply, by an even slice of each term block and of the pair list
+(D2.13, option A).
 
 ```cpp
-struct Slice { std::size_t first = 0, count = 0; };
+// Each step, on every rank of the MM task. The workspace was rebuilt with the
+// neighbor list: this rank's region, sorted in space (D2.13, option D).
+void mm_forces(MmWorkspace& ws, const State& s, const Communicator& task, Evaluation& eval) {
+    ws.gather(s.atoms.xyz);              // the region and the atoms around it, packed
+    mm_kernels(ws);                      // pairs and bonded terms of this region only
+    ws.scatter_forces(eval.force);       // packed slots -> the full-size force array (+=)
+    sum_over_ranks(eval.force, task);    // D3.10: every rank gets every force, the same bits
+}
 
-Slice my_slice(std::size_t n, int rank, int size) {     // an even split, fixed at setup
+// The reference kernel's share: an even slice of each term block, fixed at setup.
+struct Slice { std::size_t first = 0, count = 0; };
+Slice my_slice(std::size_t n, int rank, int size) {
     const std::size_t r = rank, base = n / size, extra = n % size;
     return { r * base + std::min(r, extra), base + (r < extra ? 1 : 0) };
 }
-
-// Phase 1: this rank's slice of each term block, atoms as local slots (= global ids).
-void rebuild_local_terms(const MmParameters& mm, const Communicator& task, LocalTerms& out) {
-    for (std::size_t b = 0; b < mm.blocks.size(); ++b) {
-        const std::vector<Bond>& all = mm.blocks[b].terms.bonds;
-        const Slice s = my_slice(all.size(), task.rank(), task.size());
-        out.blocks[b].bonds.assign(all.begin() + s.first, all.begin() + s.first + s.count);
-        // angles, dihedrals, 1-4 pairs: the same
-    }
-}
-
-// Each step, after the kernels:
-sum_over_ranks(std::span(eval.force), task);            // section 10: the same bits on every rank
 ```
 
+`sum_over_ranks` takes the force array as a [span](CPP_WORDS.md#span) (a
+[view](CPP_WORDS.md#view) of contiguous data, with its length) and the
+task's communicator as a [`const`](CPP_WORDS.md#const)
+[reference](CPP_WORDS.md#reference): it reads the communicator and never
+copies it. The share each rank computes is chosen
+in one place per kernel path: `MmWorkspace::rebuild` for the CPU MM kernels
+(page 2), and `rebuild_local_terms` for the reference kernel. Under domain
+decomposition ([D3.6](#d36-domain-decomposition-in-outline)) the workspace
+fills from the rank's owned atoms and ghosts instead of from every atom
+(D2.13). The kernels loop over whatever they are given.
+
 **Benefits**
-- No ghosts, no migration, no rule for terms that span ranks.
+- No ghosts, no migration, no rule for terms that span ranks: every atom
+  near a region is already on the rank.
 - Every rank has every coordinate, so SHAKE, the integrator, the output and
-  the coordinates for a QM task need no further communication.
-- The kernels already take local term lists and local arrays, as page 2
-  decided, so domain decomposition later replaces the selection and the
-  communication, not the kernels.
+  the QM and ML force providers need no further communication. A QM plugin
+  on the same ranks finds its region's coordinates already there (D2.13).
+- The pair work is divided in space, so each rank's pairs are compact in
+  memory, and its pair count follows the density of its region.
+- The kernels take a packed working copy and local term lists, as page 2
+  suggests, so domain decomposition later changes what the workspace is
+  filled from and the communication, not the kernels.
 - It stays useful afterwards: as the reference that domain decomposition is
-  tested against, and for small systems, where domain decomposition does not
-  pay.
+  tested against, for small systems, and as the default of the CPU path,
+  whose QM/MM and ML runs are dominated by the QM or ML step (D2.13).
 
 **Limitations**
 - Every rank holds all coordinates and forces: 48 bytes per atom, 48 MB for a
@@ -589,15 +828,32 @@ sum_over_ranks(std::span(eval.force), task);            // section 10: the same 
 - The forces are summed over the task every step: 3n doubles per rank. That
   stops scaling beyond a node or two, which is the limit domain decomposition
   exists to remove.
-- The pairs must be divided by their count, not by atoms, or ranks with dense
-  regions get more work. How the pair list is built and divided is on the
-  neighbor-list page; the reciprocal part of PME is on the PME page.
+- The regions must hold about the same number of pairs, not the same volume,
+  or ranks with dense regions get more work. How the pair list is built and
+  balanced is on the neighbor-list page
+  ([page 6](06-neighbor-lists.md)); the reciprocal part of PME is on the PME
+  page ([page 7](07-pme-long-range.md)).
+- The sort that orders the workspace must be deterministic (ties broken by
+  global id), so that two runs on the same ranks add the forces in the same
+  order (D2.13).
 
 **Performance**
 - On one node the sum goes through shared memory and is fast compared with
   the force calculation; across nodes it is bound by network bandwidth.
+- The gather and the scatter cost a few tens of bytes per held atom per step,
+  small next to a pair loop that visits each atom several hundred times
+  (D2.13).
 
 ### Option C: domain decomposition from phase 1
+
+```cpp
+// Every step under domain decomposition (D3.6): each rank holds its owned atoms and ghosts.
+halo.send_coordinates(state.atoms);      // owned atoms → the neighbors' ghost copies
+mm_forces_local(ws, state, eval);        // the terms and pairs this rank owns
+halo.return_ghost_forces(eval.force);    // forces on ghosts → their owners (+=)
+integrate_owned(state);                  // the first n_owned atoms only
+if (needs_rebuild) migrate_and_resort(state, halo, ws);   // send lists rebuilt with the order
+```
 
 **Benefits**
 - The scale target from the start; no second scheme to write.
@@ -611,25 +867,74 @@ sum_over_ranks(std::span(eval.force), task);            // section 10: the same 
 **Performance**
 - The best scaling, but not needed for the phase 1 test systems.
 
+### How other MD packages do it
+
+- **sander** uses "a replicated data paradigm"
+  (`AmberTools/src/sander/parallel.h`): every rank holds every atom. Each
+  rank adds the forces of its share of the work into a full-size force
+  array: a slice of each bonded-term list (`ene.F90`) and a range of the
+  cells of the neighbor-list grid (`nonbond_list.F90`, `myindexlo` and
+  `myindexhi`).
+  The force arrays are then summed with a reduce-scatter, so that each rank
+  receives the total force for its own slice of the atoms only
+  (`AmberTools/src/sander/parallel.F90`, `fdist` and `fsum`). Each rank
+  integrates its slice (`runmd.F90`, `istart` and `iend` from `iparpt`), and
+  an all-gather sends the new coordinates to every rank (`parallel.F90`,
+  `xdist`). That is option B with a different last step: each atom is
+  integrated by one rank, then copied to all.
+- **pmemd** (its default MPI code) divides the atoms in space. Each rank
+  owns the atoms in a range of cells of its grid (`divide_atoms` in
+  `src/pmemd/src/parallel.F90`). Its arrays have room for every atom, but it
+  moves only its own atoms; it receives the coordinates of the other atoms
+  its work uses (`get_send_atm_lst`, `distribute_crds`), and sends the
+  forces on those atoms back to their owners (`distribute_img_frcs`). The
+  division is redone and rebalanced during the run (`do_atm_redistribution`;
+  `loadbal.F90`). That is option C. pmemd has a second MPI code path, chosen
+  with `midpoint = 1` in the input, that divides the box into a grid of
+  subdomains, one per rank, each with ghost cells around it
+  (`mdin_ctrl_dat.F90`, `processor.F90`).
+- **GROMACS** divides the box into domain cells, each assigned to one
+  particle-particle rank, which "handles all of the particle-particle (PP)
+  interactions for its members" (option C).
+- **LAMMPS:** each process owns the atoms of its subdomain and keeps ghost
+  copies of the atoms up to the communication cutoff (option C).
+
+The contrast: GROMACS, LAMMPS and pmemd are MM codes scaled across many
+nodes, and they divide the atoms (option C). sander, whose QM/MM runs on the
+CPU, is option B: it keeps every atom on every rank and, like option B's
+workspace, divides the pair work in space. Its last step is a variant worth
+keeping in view: integrating each atom on one rank and then gathering the
+coordinates moves as much data as summing the forces onto every rank, and it
+does not need the summed forces to be bit-identical on every rank
+([D3.10](#d310-sums-over-ranks-and-reproducibility)).
+
+Sources: [GROMACS mdrun performance](https://manual.gromacs.org/current/user-guide/mdrun-performance.html),
+[domain decomposition](https://manual.gromacs.org/current/reference-manual/algorithms/parallelization-domain-decomp.html);
+[LAMMPS communication](https://docs.lammps.org/Developer_par_comm.html),
+[partitioning](https://docs.lammps.org/Developer_par_part.html).
+
 ### Suggested choice: option B
 
-**Why:** it meets the acceptance test with the least new code, and it keeps
-page 2's interface: the kernels see local term lists from the first day.
-Domain decomposition later changes what `rebuild_local_terms` selects, what
-what the atom arrays hold (owned atoms plus ghosts), and the communication (ghost
-coordinates and forces instead of a sum), not the kernels. Section 6 lists
-what that later step must decide.
-[D2.13](02-data-structures.md#d213-atom-indices-when-the-atoms-are-divided-among-ranks)
-explains why the CPU path, whose QM/MM and ML runs are dominated by the QM or
-ML step, keeps every atom on every rank by default, and its option D lets the
-MM kernels work on a sorted copy of a region of space without dividing the
-atoms.
+**Why:** it meets the acceptance test with the least new code, and it is
+what page 2 suggests: every atom held on every rank
+([D2.13](02-data-structures.md#d213-atom-indices-when-the-atoms-are-divided-among-ranks)),
+and the CPU MM kernels working on the packed, sorted workspace from the first
+version. Domain decomposition later changes what the workspace is filled
+from, what the atom arrays hold (owned atoms plus ghosts), and the
+communication (ghost coordinates and forces instead of a sum), not the
+kernels. D3.6 lists what that later step must decide. D2.13 explains why the
+CPU path, whose QM/MM and ML runs are dominated by the QM or ML step, keeps
+every atom on every rank by default.
 
-## 6. Domain decomposition, in outline
+## D3.6 Domain decomposition, in outline
 
-**The decision:** none yet. Domain decomposition is built after phase 1. This
-section lists the decisions it will need, with a leaning for each, so that
-phase 1 does nothing that blocks them.
+No options: domain decomposition is built after phase 1. This section lists
+the decisions it will need, with a leaning for each, so that phase 1 does
+nothing that blocks them. Page 2 lists the runs for which it would pay off
+([D2.13, when dividing the atoms in space would still pay off](02-data-structures.md#when-dividing-the-atoms-in-space-would-still-pay-off)):
+pure MM on CPU-only clusters at large scale, CPU QM/MM with multiple time
+steps, ML potentials about as cheap as the MM part, and systems too large
+for every rank to hold every atom.
 
 Under domain decomposition each rank of the MM task owns the atoms in its
 region of the box. It also holds **ghost** copies of the atoms near its
@@ -639,7 +944,7 @@ Ghost forces go back to the owners. Atoms move between ranks as they diffuse.
 ```mermaid
 flowchart LR
     A["owned atoms:<br/>coordinates"] --> B["send ghost coordinates<br/>to the neighbors"]
-    B --> C["kernels on the<br/>local term lists"]
+    B --> C["kernels on the workspace<br/>and the local term lists"]
     C --> D["send ghost forces<br/>back to their owners"]
     D --> E["integrate the<br/>owned atoms"]
     E -->|"most steps"| A
@@ -655,11 +960,11 @@ the decisions are:
 |----------|-------------------|---------|-----|
 | How space is divided | bricks in Cartesian coordinates; bricks in fractional coordinates | fractional | Any triclinic box is handled the same way: a brick is a range of each fractional coordinate, and an atom's brick follows from s = H⁻¹r. The halo width along each cell vector follows exactly from the cutoff and the cell (code below). |
 | How ghosts are exchanged | one message to each of 26 neighbors; the [staged halo exchange](METHODS.md#staged-halo-exchange) (6 messages), repeated when the halo is wider than a brick | staged | Fewer, larger messages, and the edges and corners come for free. Repeating a stage handles thin bricks (many ranks, small box). |
-| When send lists are rebuilt | every step; cached, and rebuilt together with every re-sort of the local atoms | cached, rebuilt with the re-sort | The example caches its send lists and then re-sorts the atoms, so it sends the wrong atoms. D2.13: anything indexed by local position is rebuilt with the local order. |
-| Which rank computes a term or a pair that spans ranks | the owner of a chosen atom (the first); the [midpoint method](METHODS.md#midpoint-method); a half-shell of neighbor bricks | the owner of the first atom for bonded terms; the midpoint method or the owner rule for pairs, decided with the neighbor-list page | Whatever the rule, each term is computed exactly once, and every rank reaches the same answer from the same data. The example combines a half-shell with a coordinate tie-breaker applied in each rank's own frame, so the two can disagree and some pairs are probably computed on neither rank. |
+| When send lists are rebuilt | every step; cached, and rebuilt together with every re-sort of the local atoms | cached, rebuilt with the re-sort | The example caches its send lists and then re-sorts the atoms, so it sends the wrong atoms. [D2.13](02-data-structures.md#d213-atom-indices-when-the-atoms-are-divided-among-ranks): anything indexed by local position is rebuilt with the local order. |
+| Which rank computes a term or a pair that spans ranks | the owner of a chosen atom (the first); the [midpoint method](METHODS.md#midpoint-method); a half-shell of neighbor bricks | the owner of the first atom for bonded terms; the midpoint method or the owner rule for pairs, chosen with the neighbor-list page | Whatever the rule, each term is computed exactly once, and every rank reaches the same answer from the same data. The example combines a half-shell with a coordinate tie-breaker applied in each rank's own frame, so the two can disagree and some pairs are probably computed on neither rank. |
 | Load balance | equal bricks; boundaries that move with the load | equal bricks first | Solvated systems are nearly uniform. Moving boundaries come when a measurement shows the need. |
-| PME across ranks | (the PME page) | — | The example sums the whole grid on every rank, which does not scale; the PME page decides the distributed grid and FFT. |
-| Constraints across ranks | (the integrators page) | — | A SHAKE group whose atoms sit on two ranks needs a rule, like the bonded terms. |
+| PME across ranks | (the PME page, [page 7](07-pme-long-range.md)) | — | The example sums the whole grid on every rank, which does not scale; the PME page treats the distributed grid and FFT. |
+| Constraints across ranks | (the integrators page, [page 8](08-integrators-constraints-extra-points.md)) | — | A SHAKE group whose atoms sit on two ranks needs a rule, like the bonded terms. |
 
 The halo width in fractional units, for any cell:
 
@@ -675,14 +980,52 @@ double halo_fraction_a(const Box& box, double cutoff_plus_skin) {
 
 **What phase 1 already does so that none of this changes a kernel:**
 - the shared data uses global atom ids (D2.13);
-- the kernels take local term lists and local arrays (section 5);
-- the atom arrays store the owned atoms first, then ghosts, with a count of the
-  owned ones; in phase 1 the ghost part is empty;
+- the CPU MM kernels work on a packed workspace and local term lists, never
+  on the state's arrays directly ([D3.5](#d35-dividing-one-systems-mm-work-among-the-ranks-of-its-task));
+- `AtomArrays` stores the owned atoms first, then ghosts, with a count of the
+  owned ones (`n_owned`); in phase 1 every atom is owned and the ghost part
+  is empty;
 - the force array covers every held atom, ghosts included;
-- `rebuild_local_terms` is the one place that selects the terms a rank
-  computes.
+- the terms a rank computes are selected in one place per kernel path:
+  `MmWorkspace::rebuild` for the CPU MM kernels, `rebuild_local_terms` for
+  the reference kernel;
+- the workspace's sort is deterministic, so the order in which forces are
+  added does not depend on timing.
 
-## 7. Work shared by an MM → QM/MM pair
+### How other MD packages do it
+
+- **GROMACS** assigns the communication and the forces by zones, using "the
+  eighth shell method", which needs less communication than the half-shell
+  method most other packages use. When bonded interactions reach further
+  than the nonbonded cutoff, it sends only the atom groups that are
+  connected by bonded interactions. Its dynamic load balancing turns on
+  when the imbalance costs 2% or more, and resizes the domains in inverse
+  proportion to the time each rank measured.
+- **LAMMPS** sends the coordinates of owned atoms to their ghost copies
+  ("forward" communication) and sums the forces on ghosts back to the
+  owners ("reverse" communication). The ghost exchange runs in stages, first
+  along x, then along y (three stages in 3d), and each stage forwards the
+  ghosts received in the earlier ones; when the cutoff reaches beyond a
+  neighbor's subdomain, several exchanges run in the same direction. Atoms
+  migrate to new owners on the steps when neighbor lists are rebuilt.
+  Subdomains are a regular grid of bricks or a tiled partition.
+- **pmemd** (default MPI code): ownership by ranges of grid cells, lists of
+  the atoms to send to each rank (`get_send_atm_lst`), and a load balancer
+  that moves work between ranks during the run
+  (`src/pmemd/src/parallel.F90`, `loadbal.F90`); its `midpoint = 1` path
+  uses a grid of subdomains with ghost cells (`processor.F90`).
+
+The contrast with the leanings: LAMMPS's staged exchange is the leaning for
+the ghosts. GROMACS's eighth-shell assignment is another rule for terms that
+span ranks, to weigh against the owner rule and the midpoint method. GROMACS
+and pmemd balance the load during the run; the leaning starts with equal
+bricks and adds moving boundaries only when a measurement shows the need.
+
+Sources: [GROMACS domain decomposition](https://manual.gromacs.org/current/reference-manual/algorithms/parallelization-domain-decomp.html);
+[LAMMPS communication](https://docs.lammps.org/Developer_par_comm.html),
+[partitioning](https://docs.lammps.org/Developer_par_part.html).
+
+## D3.7 Work shared by an MM → QM/MM pair
 
 **The decision:** when two energies of the same coordinates share most of
 their work, as U₀ and U₁ of an MM → QM/MM change do, which ranks compute them,
@@ -692,22 +1035,26 @@ In an MM → QM/MM change the energy is U(λ) = (1 − λ) U₀ + λ U₁, where
 the MM energy and U₁ the QM/MM energy. With a linear schedule, U₀ and U₁ from
 one evaluation give U at every λ, and dU/dλ = U₁ − U₀, at no extra cost. Most
 of the work is the same in both: the solvent, the Lennard-Jones pairs, the MM
-terms outside the region. [D2.5](02-data-structures.md#d25-where-the-parameters-actually-used-live)
-decided where the data lives (one topology, the terms the QM region replaces
-in their own block, two charge sets) and showed that the shared block and the
-Lennard-Jones pairs are computed once and count for both.
+terms outside the region.
+[D2.5](02-data-structures.md#d25-where-the-parameters-actually-used-live)
+(where the parameters actually used live) suggests where the data lives (one
+topology, the terms the QM region replaces in their own block, two charge
+sets) and shows that the shared block and the Lennard-Jones pairs are
+computed once and count for both.
 
-The operator pointed out (2026-12-04) that two systems could also compute the
-shared terms once: they only have to agree on how to divide them between
-themselves, and a neighbor list built by spatial decomposition could serve
-both systems at once ("in tandem"). That gives two options.
+The operator pointed out (2026-12-04) that two systems could also compute
+the shared terms once: they only have to agree on how to divide them between
+themselves, and a parallel neighbor-list build by spatial decomposition
+could make the lists for both systems at once, in tandem. That gives two
+options.
 
 ### Option A: one system on one group; U₀ and U₁ from one pass
 
-The group has an MM task and a QM task. The MM task computes the shared block
-once, plus the terms that differ between U₀ and U₁; the QM task computes the
-QM part of U₁. U₀ and U₁ come out as force provider energies of one
-evaluation (D2.11).
+The group has an MM task and a QM task (or one task that runs both, [D3.3](#d33-tasks-that-share-ranks)).
+The MM force provider computes the shared block once, plus the terms that
+differ between U₀ and U₁; the QM plugin computes the QM part of U₁. U₀ and
+U₁ come out as force provider energies of one evaluation
+([D2.11](02-data-structures.md#d211-what-an-evaluation-produces-and-two-evaluation-slots)).
 
 ```cpp
 GroupPlan g{ .name = "mm-to-qmmm", .size = 72,
@@ -720,13 +1067,13 @@ GroupPlan g{ .name = "mm-to-qmmm", .size = 72,
 **Benefits**
 - The shared work is done once because the data says what is shared; there is
   nothing to agree on at run time.
-- One neighbor list, built once, serves both energies: this is the operator's
-  list "in tandem", with no messages between groups.
+- One neighbor list, built once, serves both energies: this is the list built
+  in tandem, with no messages between groups.
 - The dynamics of a λ window runs on U(λ), so both energies' forces are needed
   on the same coordinates every step anyway.
 
 **Limitations**
-- One group's layout must suit both energies; tasks (section 2) size the MM
+- One group's layout must suit both energies; tasks ([D3.2](#d32-dividing-a-groups-ranks-among-tasks)) size the MM
   and QM parts separately, so in practice this is rarely a limit.
 
 **Performance**
@@ -739,6 +1086,14 @@ Each group holds one system: one for U₀, one for U₁. They divide the shared
 terms (for example, each builds half of the neighbor list, by space) and
 exchange their partial results every step. Each group adds its own terms.
 
+```cpp
+GroupPlan g0{ .name = "end-state-0", .size = 8,  .systems = {0} };   // U₀: MM
+GroupPlan g1{ .name = "end-state-1", .size = 64, .systems = {1} };   // U₁: QM/MM
+// Every step, between the two leaders: the partial shared terms and the forces,
+// about 3n numbers each way; the two copies of the coordinates must stay identical.
+exchange_forces(partner, eval.force, leaders);
+```
+
 **Benefits**
 - Each group is sized for its own Hamiltonian.
 - It matches the groupfile picture users know: one line per end state.
@@ -748,7 +1103,7 @@ exchange their partial results every step. Each group adds its own terms.
   forces of both energies on the same coordinates every step, so the two
   "systems" must exchange forces on all atoms and keep identical coordinates:
   they are really one system split over two groups.
-- Groups otherwise talk only for exchanges (section 9); this adds messages
+- Groups otherwise talk only for exchanges ([D3.9](#d39-exchanges-between-groups)); this adds messages
   between groups every step.
 
 **Performance**
@@ -756,24 +1111,58 @@ exchange their partial results every step. Each group adds its own terms.
   doubles between the groups, and a step costs the slower group plus that
   exchange.
 
+### How other MD packages do it
+
+- **sander** runs thermodynamic integration (`icfe`) as two groups, one per
+  end state: "numgroup must be 2 if icfe is set"
+  (`AmberTools/src/sander/mdread2.F90`). Each line of the groupfile names its
+  own topology and input, so one group can run MM and the other QM/MM. Every
+  step the two group leaders exchange their whole force arrays and energies
+  (`mpi_sendrecv` on the leaders' communicator, `runmd.F90`) and mix them
+  (`mix_frcti`, `thermo_int.F90`). Every 20 steps one leader's coordinates
+  are sent to the other, because "the forces on group 0 may be different by
+  roundoff from the forces on group 1. This can lead to divergent
+  trajectories" (`runmd.F90`). That is option B, with both of its costs: a
+  message of 3n numbers every step, and two copies of one trajectory that
+  must be kept together.
+- **pmemd** runs thermodynamic integration in one run on one set of ranks,
+  with no second group: one prmtop holds both end states, each atom is
+  marked as common or as belonging to the region of end state 1 or 2
+  (`ti_region` in `src/pmemd/src/ti.F90`), and the common atoms are
+  computed once (page 2,
+  [D2.7](02-data-structures.md#d27-end-states-that-differ-in-atoms), end
+  states that differ in atoms). That is option A, for MM → MM changes.
+- **GROMACS** also describes both end states in one topology: an atom can
+  have a B-state type, charge and mass (D2.7). One simulation holds both, as
+  in option A.
+
+The contrast: sander's two-group TI is option B, and its source shows the
+price: the full force exchange every step and the periodic resynchronization
+of the coordinates. pmemd and GROMACS keep both end states in one
+simulation, as option A does; option A extends that to an end state that
+needs a QM plugin, through tasks.
+
+Sources: [GROMACS topology file formats](https://manual.gromacs.org/current/reference-manual/topologies/topology-file-formats.html),
+[free-energy implementation](https://manual.gromacs.org/current/reference-manual/special/free-energy-implementation.html).
+
 ### Suggested choice: option A
 
 **Why:** U₀ and U₁ are two energies of one system, not two systems, because
 one set of coordinates moves on U(λ). Page 2's data already computes the
-shared part once, and the neighbor list built in tandem is exactly what option
-A gives: one list, built once (by spatial decomposition, once section 6 is
-built), serving both energies. Tasks give each part of the calculation its
+shared part once, and the neighbor list built in tandem is exactly what
+option A gives: one list, built once (by spatial decomposition, once
+[D3.6](#d36-domain-decomposition-in-outline) is built), serving both energies. Tasks give each part of the calculation its
 own rank count, which is what option B's separate groups were for.
 
-## 8. Handing a task's communicator to a force provider
+## D3.8 Handing a task's communicator to a force provider
 
 **The decision:** how does an MPI-parallel plugin get its task's
 communicator, given that MPI handles are not portable between MPI libraries?
 
 The MM force provider is part of the engine and uses the task's
 `Communicator` directly. A plugin is a separately built library with a plain C
-interface (the energy and plugin page), and it may have been built against a
-different MPI library than the engine.
+interface (the energy and plugin page, [page 5](05-plugins-mpi-and-library-versions.md)),
+and it may have been built against a different MPI library than the engine.
 
 ### Option A: the same MPI library; the communicator passed as its Fortran handle
 
@@ -829,6 +1218,14 @@ for (int step = 0; step < nsteps; ++step) {
 
 ### Option C: the engine does all the MPI; plugins compute a slice
 
+```cpp
+// The engine gives each rank a slice of the plugin's atoms; the plugin needs no MPI.
+const Slice s = my_slice(n_atoms, task.rank(), task.size());
+plugin.compute(xyz.data() + 3 * s.first, static_cast<int>(s.count),     // C interface
+               force.data() + 3 * s.first);
+sum_over_ranks(eval.force, task);       // the engine adds the slices together
+```
+
 **Benefits**
 - Plugins need no MPI at all.
 
@@ -845,6 +1242,14 @@ for (int step = 0; step < nsteps; ++step) {
 The plugin's capability report (the energy and plugin page) says whether it
 takes the engine's communicator (A), must run as a worker (B), or is serial.
 
+```cpp
+switch (caps.mpi_mode) {                       // from the plugin's capability report
+case MpiMode::Serial:    require_one_rank(task);                               break;
+case MpiMode::EngineMpi: plugin.create(MPI_Comm_c2f(task.handle()), options);  break;  // A
+case MpiMode::Worker:    worker = WorkerPlugin::launch(worker_command, shm);   break;  // B
+}
+```
+
 **Benefits**
 - Plugins built with the engine's MPI run at full speed, and the others still
   run.
@@ -856,6 +1261,44 @@ takes the engine's communicator (A), must run as a worker (B), or is serial.
 **Performance**
 - Each plugin runs at the speed of its own mode.
 
+### How other MD packages do it
+
+- **LAMMPS**, when it is itself the library being called, takes its
+  communicator from the caller: `lammps_open(argc, argv, MPI_Comm comm,
+  ...)` runs LAMMPS on the processes of `comm`, which can be a subset of the
+  caller's. `lammps_open_fortran(argc, argv, int f_comm)` takes the
+  communicator as a Fortran integer and converts it with `MPI_Comm_f2c()`.
+  The documentation adds: "The LAMMPS library uses the MPI library it was
+  compiled with." That is option A, Fortran handle included.
+- **LAMMPS with a QM code** (`fix mdi/qmmm`, through the MDI library): the
+  QM code is either a stand-alone program "launched at the same time as
+  LAMMPS", talking to it over MPI or sockets, or "a plugin library, which
+  LAMMPS loads"; a plugin instance can run on a sub-communicator of the
+  driver's processes. Each step LAMMPS sends the coordinates (and the MM
+  charges) and receives the QM energy and forces. That is option D: a
+  library on a sub-communicator, or a separate program.
+- **sander:** its built-in QM code uses sander's own communicator ([D3.2](#d32-dividing-a-groups-ranks-among-tasks)).
+  Most of its interfaces to external QM programs write an input file and
+  start the program with `system()` at each evaluation (for example
+  `AmberTools/src/sander/qm2_extern_gau_module.F90` and
+  `qm2_extern_orc_module.F90`). Its `genmpi` interface instead connects to
+  a QM server started separately, through `MPI_Lookup_name` and
+  `MPI_Comm_connect` (`qm2_extern_genmpi_module.F90`). Both are forms of
+  option B: the QM program runs as its own job.
+- **GROMACS** links CP2K into mdrun as a library (libcp2k) for QM/MM; its
+  documentation does not say how CP2K gets its ranks.
+
+The contrast: LAMMPS shows both halves of option D in one package, the
+communicator handed to a library (with a Fortran-integer variant, as in
+option A) and a separate program for codes that cannot be linked. sander's
+external interfaces are all option B, with a file or an MPI connection in
+place of shared memory.
+
+Sources: [LAMMPS library: creating an instance](https://docs.lammps.org/Library_create.html),
+[fix mdi/qmmm](https://docs.lammps.org/fix_mdi_qmmm.html),
+[MDI howto](https://docs.lammps.org/Howto_mdi.html);
+[GROMACS QM/MM](https://manual.gromacs.org/current/reference-manual/special/qmmm.html).
+
 ### Suggested choice: option D, with option A as the normal case
 
 **Why:** plugins built together with the engine, the normal case on a
@@ -863,17 +1306,19 @@ cluster, get native MPI with no copies. A plugin that cannot share the
 engine's MPI still runs, through the worker path the ML libraries need
 anyway. The plugin header itself is on the energy and plugin page.
 
-## 9. Exchanges between groups
+## D3.9 Exchanges between groups
 
 **The decision:** when replicas in different groups exchange, what travels,
 and on which communicator?
 
 Replica exchange and λ exchange swap replicas from time to time. When the two
-replicas are systems of the same group, the swap happens in memory (page 2,
-section 10). When they are in different groups, it takes messages. When to
-exchange, and how a swap is accepted, is the ensembles page's question. This
-section decides what the messages carry, because that decides what each group
-must hold (section 4) and which communicators exist.
+replicas are systems of the same group, the swap happens in memory
+([D2.10](02-data-structures.md#d210-several-systems-per-rank-and-replicas)).
+When they are in different groups, it takes messages. When to exchange, and
+how a swap is accepted, is the ensembles page's question
+([page 10](10-thermostats-barostats-ensembles.md)). This section asks what
+the messages carry, because that sets what each group must hold
+([D3.4](#d34-what-each-rank-receives)) and which communicators exist.
 
 In both options the group leaders (rank 0 of each group) talk on their own
 communicator, and each leader broadcasts the result inside its group:
@@ -885,23 +1330,34 @@ Communicator leaders = world.split(group.rank() == 0 ? 0 : MPI_UNDEFINED, world.
 The acceptance test needs energies: for temperature exchange, each replica's
 energy; for λ exchange, each replica's energy at the partner's λ, which a
 linear schedule gives from the force provider energies at no cost, and other
-cases from a trial evaluation (D2.11).
+cases from a trial evaluation
+([D2.11](02-data-structures.md#d211-what-an-evaluation-produces-and-two-evaluation-slots)).
 
 ### Option A: the states travel
 
 The two groups swap coordinates, velocities and box: 6n + 9 numbers each way.
 Each group keeps its Hamiltonian and control values.
 
+```cpp
+if (!leaders.is_null()) {                      // the leaders swap the states
+    swap_with(partner, state.atoms.xyz, leaders);
+    swap_with(partner, state.atoms.vel, leaders);
+    swap_with(partner, state.box.h, leaders);
+}
+broadcast_state(state, group);                 // then inside each group
+rebuild_derived(state);                        // neighbor list, MM workspace (D3.5)
+```
+
 **Benefits**
-- Each group keeps the Hamiltonian it was given, so section 4's lists stay
+- Each group keeps the Hamiltonian it was given, so D3.4's lists stay
   minimal.
 - Each group's output follows one λ or one temperature, without sorting
   afterwards.
 
 **Limitations**
 - Everything derived from the coordinates is rebuilt after a swap: the
-  neighbor list, and under domain decomposition the whole division of atoms
-  among the group's ranks.
+  neighbor list, the MM workspace, and under domain decomposition the whole
+  division of atoms among the group's ranks.
 
 **Performance**
 - About 48 MB each way per swap for a million atoms, every few hundred steps,
@@ -927,6 +1383,10 @@ broadcast(label, group.handle(), 0);                           // page 2's two c
 apply(label, system);                                          // set λ, T, or switch the Hamiltonian
 ```
 
+`visit_members` is a [template](CPP_WORDS.md#template): one function,
+written once, that works with any visitor passed to it (page 2's packer and
+unpacker, [D2.12](02-data-structures.md#d212-broadcasting-with-mpi)).
+
 **Benefits**
 - A few numbers per swap instead of 6n; nothing derived from the coordinates
   is rebuilt (a λ or temperature change leaves the neighbor list and the
@@ -934,13 +1394,47 @@ apply(label, system);                                          // set λ, T, or 
 
 **Limitations**
 - A group that may switch Hamiltonians must hold every Hamiltonian it may
-  receive (section 4's list), or compile it from its recipe when the label
+  receive (D3.4's list), or compile it from its recipe when the label
   arrives (one pass over the term lists).
 - Each group's output follows a replica through changing λ or temperature;
-  output per λ is sorted out afterwards (the ensembles page decides how).
+  output per λ is sorted out afterwards (the ensembles page treats how).
 
 **Performance**
 - Tens of bytes per swap, and a velocity rescale for a temperature swap.
+
+### How other MD packages do it
+
+- **GROMACS** exchanges "the complete state of two replicas"; after an
+  exchange the velocities are scaled by (T₁/T₂)^±0.5 and neighbor searching
+  is performed. Option A.
+- **LAMMPS:** the `temper` command swaps temperatures. Each replica keeps
+  its configuration, its dump file is "a continuous trajectory for its
+  atoms where the temperature varies over time as swaps take place", and a
+  script (`reorder_remd_traj`) sorts the files by temperature afterwards.
+  Option B.
+- **sander and pmemd** use both. For temperature exchange they swap
+  temperatures: "we swap temperatures and not structures due to performance
+  considerations" (`temperature_exchange` in `src/pmemd/src/remd_exchg.F90`);
+  sander's group leader broadcasts the result inside its group, and "If an
+  attempt is accepted, set the target temperature to the new one and
+  rescale velocities" (`AmberTools/src/sander/remd.F90`). Option B. For
+  Hamiltonian exchange, where each group's Hamiltonian is its own prmtop,
+  the group leaders swap coordinates and then broadcast them inside the
+  group (`hamiltonian_exchange` in pmemd's `remd_exchg.F90`, `hremd_exchange`
+  in sander's `remd.F90`). Option A. In both programs the leaders talk on a
+  communicator of their own (sander's `CommMaster` in `multisander.F90`;
+  pmemd's `pmemd_master_comm` in `multipmemd.F90`), like `leaders` above.
+
+The contrast: GROMACS moves states, LAMMPS moves temperatures, and sander
+and pmemd move temperatures where they can and coordinates where the
+Hamiltonian lives in the group. The suggestion below is Amber's rule,
+extended: in this design a group can also switch Hamiltonians through a
+label, so states need to travel only where a group cannot take over the
+other's Hamiltonian.
+
+Sources: [GROMACS replica exchange](https://manual.gromacs.org/current/reference-manual/algorithms/replica-exchange.html),
+[mdrun features](https://manual.gromacs.org/current/user-guide/mdrun-features.html);
+[LAMMPS temper](https://docs.lammps.org/temper.html).
 
 ### Suggested choice: option B, and option A only where B is impossible
 
@@ -950,19 +1444,22 @@ them. Option A remains for groups whose layouts suit only their own
 Hamiltonian, for example a QM/MM Hamiltonian that needs a QM task, which a
 group without one cannot take over.
 
-## 10. Sums over ranks, and reproducibility
+## D3.10 Sums over ranks, and reproducibility
 
 **The decision:** when ranks add up partial results (forces, energies, the
 virial), in what order, and with what number type?
 
 Floating-point addition is not associative: (a + b) + c and a + (b + c) can
 differ in the last bits. In MD such differences grow until two trajectories
-part ways after some thousands of steps. Page 1's acceptance test, item 3,
-asks for two runs of the reference build to give bit-identical trajectories,
-and for runs on different numbers of ranks to agree within tolerance. Under
-replicated data (section 5) there is a second reason: every rank integrates
-every atom, so the summed forces must be bit-identical on every rank, or the
-ranks' copies of the coordinates drift apart.
+part ways after some thousands of steps. Page 1's acceptance test
+([D1.2](01-scope-and-roadmap.md#d12-the-first-milestones-acceptance-test),
+item 3) asks for two runs of the reference build to give bit-identical
+trajectories, and for runs on different numbers of ranks to agree within
+tolerance. Under replicated data
+([D3.5](#d35-dividing-one-systems-mm-work-among-the-ranks-of-its-task))
+there is a second reason: every rank integrates every atom, so the summed
+forces must be bit-identical on every rank, or the ranks' copies of the
+coordinates drift apart.
 
 ### Option A: `MPI_Allreduce` as it comes
 
@@ -1030,7 +1527,7 @@ and adds them in rank order.
 Each contribution is converted to a 64-bit integer (scaled by a fixed power
 of 2) and the integers are summed. Integer addition is exact, so the order
 does not matter. pmemd's GPU code accumulates forces this way (Le Grand, Götz
-and Walker, 2013).
+and Walker, 2013; checked in the source below).
 
 **Benefits**
 - The same bits for any order and any rank count, and later for any number of
@@ -1047,6 +1544,47 @@ and Walker, 2013).
 **Performance**
 - Integer additions are cheap; the conversions cost on CPUs, little on GPUs.
 
+### How other MD packages do it
+
+- **pmemd.cuda** accumulates forces in 64-bit integers
+  (`PMEForceAccumulator`, a `long long int`), each force scaled by 2⁴⁰
+  (`FSCALE`) and each energy by 2³⁰ (`ESCALE`), in both of its precision
+  modes: SPFP computes in single precision, DPFP in double, and both convert
+  to these integers (`src/pmemd/src/cuda/gputypes.h`). On several GPUs it
+  sums the integer accumulators with `MPI_Allreduce` on `MPI_LONG_LONG_INT`
+  (`src/pmemd/src/cuda/gpu.cpp`). Option C, with the library's reduction.
+- **sander** (CPU) sums the force arrays with a reduce-scatter
+  (`fsum` in `AmberTools/src/sander/parallel.F90`). When the rank count is a
+  power of two, it uses its own pairwise exchange (`mpi_sendrecv`, halving
+  the array at each stage), whose order of additions is fixed by the code;
+  otherwise it calls `MPI_Reduce_scatter`. Each rank then integrates only
+  its own atoms and the coordinates are gathered (D3.5), so the ranks never
+  need identical sums. In TI with two groups, round-off differences between
+  the groups' forces are handled by sending one group's coordinates to the
+  other every 20 steps (`runmd.F90`; [D3.7](#d37-work-shared-by-an-mm--qmmm-pair)).
+- **GROMACS** has a reproducible mode, `mdrun -reprod`, which avoids
+  "optimizations that affect binary reproducibility" and "can significantly
+  reduce performance"; repeated runs on the same input and hardware are then
+  binary identical. Its `mdrun` help adds that a run continued from a
+  checkpoint is binary identical to an uninterrupted one "unless you use a
+  different number of ranks or dynamic load balancing or the FFT library
+  uses optimizations through timing".
+- **LAMMPS** says that "in theory" runs on any number of processors give
+  identical answers, but that round-off "can cause slight differences and
+  eventual divergence", for example through "different ordering of atoms due
+  to different domain decompositions"; the statistical properties of the
+  runs stay the same.
+
+The contrast: pmemd.cuda is option C, exactly as suggested below for the
+GPU backends. sander's power-of-two reduction is a sum in an order its own
+code fixes, which is option B's idea. GROMACS offers bit-identical runs as a
+slower mode; LAMMPS and GROMACS both accept that the rank count changes the
+result, as the acceptance test does.
+
+Sources: [GROMACS mdrun features](https://manual.gromacs.org/current/user-guide/mdrun-features.html),
+[gmx mdrun](https://manual.gromacs.org/current/onlinehelp/gmx-mdrun.html);
+[LAMMPS common problems](https://docs.lammps.org/Errors_common.html).
+
 ### Suggested choice: option B for phase 1; option C in view for the GPU backends
 
 **Why:** option B gives exactly what the acceptance test asks with doubles
@@ -1055,70 +1593,126 @@ type, which page 1 asks to keep possible ("fixed-point-ready accumulation")
 rather than to adopt now. All sums over ranks go through `sum_over_ranks`, so
 option C can replace option B in one place.
 
+## Starting assumptions (for discussion)
+
+The suggestions above rest on these assumptions. They were set at the start
+of the project, and they are as open to discussion as the options: changing
+one changes the suggestions that depend on it.
+
+- **The scale target is multi-node domain decomposition** (MPI across
+  nodes). The CPU implementation comes first, with data structures designed
+  so that several GPUs or nodes can be added later (operator, 2026-11-30).
+  [D3.5](#d35-dividing-one-systems-mm-work-among-the-ranks-of-its-task)
+  and [D3.6](#d36-domain-decomposition-in-outline) depend on it: phase 1
+  keeps every atom on every rank, and D3.6 outlines domain decomposition so
+  that phase 1 blocks none of it.
+- **Parallelism starts with MPI** (operator, 2026-12-01); threads inside a
+  rank are not part of the first design. Every section works with MPI
+  communicators: [D3.1](#d31-dividing-the-ranks-into-groups) to
+  [D3.3](#d33-tasks-that-share-ranks) build them, and
+  [D3.8](#d38-handing-a-tasks-communicator-to-a-force-provider) hands them
+  to plugins.
+- **Bit-for-bit reproducibility only for a reference build** (for example
+  CPU double precision, or fixed point); fast builds may differ within
+  stated tolerances (operator, 2026-11-30; also among
+  [page 1's starting assumptions](01-scope-and-roadmap.md#starting-assumptions-for-discussion)).
+  [D3.10](#d310-sums-over-ranks-and-reproducibility) depends on it, and so
+  does D3.5's deterministic sort.
+- **The topology is read once and QM and ML regions are fixed at setup**
+  ([page 2's starting assumptions](02-data-structures.md#starting-assumptions-for-discussion)).
+  [D3.4](#d34-what-each-rank-receives) depends on it: the input objects are
+  sent once, at setup. So do the labels of
+  [D3.9](#d39-exchanges-between-groups): a group can switch to another
+  Hamiltonian because every Hamiltonian is built at setup and never changes.
+
 ## Tentative design
 
-The suggested choices of sections 1–10, added up. This is the design the later
-pages adopt; when one of them needs a change here, it changes this section
-too. It is proposed code: members, types and ownership are meant; function
-bodies are left out except where they state a rule. It completes page 2's
-`Group` and `Run`, and uses page 2's types (`System`, `State`, `LocalTerms`,
+The suggested choices of D3.1–D3.10, added up. The design is this
+combination of options; a different option in any row changes the parts of
+the listing that cite its section.
+
+| Decision | Question | Suggested option |
+|---|---|---|
+| [D3.1](#d31-dividing-the-ranks-into-groups) | Dividing the ranks into groups | B: a size per group, given in the input (C perhaps later, as a helper that suggests sizes) |
+| [D3.2](#d32-dividing-a-groups-ranks-among-tasks) | Dividing a group's ranks among tasks | B: tasks with virtual rank ranges inside the group |
+| [D3.3](#d33-tasks-that-share-ranks) | Tasks that share ranks | B: tasks may overlap, and shared ranks run them in input order; disjoint tasks as the converter's default; MM and QM may share one task and one communicator |
+| [D3.4](#d34-what-each-rank-receives) | What each rank receives | B: rank 0 reads; each group receives what its systems use |
+| [D3.5](#d35-dividing-one-systems-mm-work-among-the-ranks-of-its-task) | Dividing one system's MM work | B: replicated data; each rank computes the MM work of its region in page 2's `MmWorkspace` |
+| [D3.6](#d36-domain-decomposition-in-outline) | Domain decomposition, in outline | an outline, no options: the decisions it will need, with leanings |
+| [D3.7](#d37-work-shared-by-an-mm--qmmm-pair) | Work shared by an MM → QM/MM pair | A: one system on one group; U₀ and U₁ from one pass |
+| [D3.8](#d38-handing-a-tasks-communicator-to-a-force-provider) | Handing a task's communicator to a force provider | D: A or B, declared by the plugin, with A (the Fortran handle) as the normal case |
+| [D3.9](#d39-exchanges-between-groups) | Exchanges between groups | B: the labels travel; A only where B is impossible |
+| [D3.10](#d310-sums-over-ranks-and-reproducibility) | Sums over ranks, and reproducibility | B: sums in a fixed order for phase 1; C (fixed point) in view for the GPU backends |
+
+For example, option A in D3.2 would remove `TaskPlan` and the task
+communicators below: every force provider would run on all of its group's
+ranks. Option A in D3.9 would make exchanges carry states:
+`GroupPlan::extra_hamiltonians` and `ExchangeLabel` would go, and every
+accepted swap would rebuild the neighbor list and the MM workspace.
+
+This is the design the later pages adopt; when one of them needs a change
+here, it changes this section too. It is proposed code: members, types and
+ownership are meant; function bodies are left out except where they state a
+rule. It completes page 2's `Group` and `Run`, and uses page 2's types
+(`System`, `State`, `AtomArrays`, `Evaluation`, `MmWorkspace`, `LocalTerms`,
 `MmParameters`, `ForceProviderUse`, `Packer`, `broadcast`) as defined there.
 
 ```mermaid
 flowchart TB
-    W["the job (MPI_COMM_WORLD)"] -->|"split by group (section 1)"| G["this rank's group:<br/>Communicator, systems"]
-    W -->|"rank 0 of each group (section 9)"| L["leaders: Communicator"]
-    G -->|"one split per task (sections 2, 3)"| T["tasks: one Communicator each,<br/>null where this rank is not a member"]
-    T --> MM["task 'mm': replicated data (section 5),<br/>sum_over_ranks (section 10)"]
-    T --> QM["task 'qm': the plugin gets the communicator<br/>as a Fortran handle, or runs as a worker (section 8)"]
-    R0["rank 0 reads the inputs"] -->|"plan: everyone;<br/>objects: per group (section 4)"| G
+    W["the job (MPI_COMM_WORLD)"] -->|"split by group (D3.1)"| G["this rank's group:<br/>Communicator, systems"]
+    W -->|"rank 0 of each group (D3.9)"| L["leaders: Communicator"]
+    G -->|"one split per task (D3.2, D3.3)"| T["tasks: one Communicator each,<br/>null where this rank is not a member"]
+    T --> MM["task 'mm': every atom on every rank;<br/>MmWorkspace per region (D3.5);<br/>sum_over_ranks (D3.10)"]
+    T --> QM["task 'qm' (or the same task as 'mm'):<br/>the plugin gets the communicator as a<br/>Fortran handle, or runs as a worker (D3.8)"]
+    R0["rank 0 reads the inputs"] -->|"plan: everyone;<br/>objects: per group (D3.4)"| G
+    L -.->|"labels (D3.9)"| G
 ```
 
-### The plan: plain data, read by rank 0 and sent to every rank first (sections 1–4, 9)
+### The plan: plain data, read by rank 0 and sent to every rank first (D3.1–D3.4, D3.9)
 
 ```cpp
 struct TaskPlan {
-    std::string name;                     // matches ForceProviderUse::task: "mm", "qm", ...
-    int first = 0, count = 1;             // virtual ranks of the group (section 2); tasks may overlap (section 3)
+    std::string name;                     // matches ForceProviderUse::task: "mm", "qm", ... (D3.2)
+    int first = 0, count = 1;             // virtual ranks of the group (D3.2); tasks may overlap (D3.3)
     bool contains(int group_rank) const { return group_rank >= first && group_rank < first + count; }
-    template <class F> void visit_members(F&& f) { f(name); f(first); f(count); }
+    template <class F> void visit_members(F&& f) { f(name); f(first); f(count); }   // D2.12
 };
 
 struct GroupPlan {
     std::string name;
-    int size = 1;                                   // ranks (section 1); the sizes add up to the job's rank count
-    std::vector<TaskPlan> tasks;                    // input order = the order shared ranks run them (section 3);
-                                                    // one task "mm" over all ranks when the input names none
-    std::vector<std::uint32_t> systems;             // indices into RunPlan::systems
-    std::vector<std::uint32_t> extra_hamiltonians;  // what its exchanges may bring (sections 4, 9)
+    int size = 1;                                   // ranks (D3.1); the sizes add up to the job's rank count
+    std::vector<TaskPlan> tasks;                    // input order = the order shared ranks run them (D3.3);
+                                                    // one task over all ranks when the input names none
+    std::vector<std::uint32_t> systems;             // indices into RunPlan::systems (D2.10)
+    std::vector<std::uint32_t> extra_hamiltonians;  // what its exchanges may bring (D3.4, D3.9)
     template <class F> void visit_members(F&& f) { f(name); f(size); f(tasks); f(systems); f(extra_hamiltonians); }
 };
 
 struct SystemPlan {
-    std::uint32_t topology = 0, hamiltonian = 0;    // indices into Run::topologies, Run::hamiltonians
+    std::uint32_t topology = 0, hamiltonian = 0;    // indices into Run::topologies, Run::hamiltonians (D3.4)
     template <class F> void visit_members(F&& f) { f(topology); f(hamiltonian); }
 };   // where the starting state comes from: the inputs page
 
 struct RunPlan {
-    std::vector<GroupPlan>  groups;
-    std::vector<SystemPlan> systems;
-    ExchangePlan            exchanges;              // which groups exchange, and how often: the ensembles page
+    std::vector<GroupPlan>  groups;                 // D3.1
+    std::vector<SystemPlan> systems;                // D3.4
+    ExchangePlan            exchanges;              // which groups exchange, and how often: the ensembles page (D3.9)
     template <class F> void visit_members(F&& f) { f(groups); f(systems); f(exchanges); }
 };
 ```
 
-### Communicators (sections 1–3, 9)
+### Communicators (D3.1–D3.3, D3.9)
 
 ```cpp
-class Communicator {                                // owns one MPI communicator; move-only (RAII)
+class Communicator {                                // owns one MPI communicator; move-only (RAII) (D3.1)
 public:
     Communicator() = default;                       // null
     static Communicator world();                    // MPI_COMM_WORLD, not owned: never freed
-    Communicator split(int color, int key) const;   // MPI_UNDEFINED gives a null communicator
+    Communicator split(int color, int key) const;   // MPI_UNDEFINED gives a null communicator (D3.2, D3.3)
     int      rank() const;
     int      size() const;
-    bool     is_null() const;
-    MPI_Comm handle() const;                        // for MPI calls only
+    bool     is_null() const;                       // this rank is not a member (D3.3, D3.9)
+    MPI_Comm handle() const;                        // for MPI calls only: the C interface
     Communicator(Communicator&&) noexcept;
     Communicator& operator=(Communicator&&) noexcept;   // frees what it held before
     Communicator(const Communicator&) = delete;
@@ -1130,48 +1724,49 @@ private:
 };
 ```
 
-### Groups and the run: page 2's structures, completed (sections 1–5, 9)
+### Groups and the run: page 2's structures, completed (D3.1–D3.5, D3.9)
 
 ```cpp
-struct Group {                                      // D2.10
+struct Group {                                      // page 2 (D2.10), completed here
     std::string name;
-    std::size_t index = 0;                          // which RunPlan::groups entry
-    std::vector<System> systems;                    // stepped in turn on all the group's ranks (section 1)
-    Communicator comm;                              // all the group's ranks (section 1)
+    std::size_t index = 0;                          // which RunPlan::groups entry (D3.1)
+    std::vector<System> systems;                    // stepped in turn on all the group's ranks (D2.10, D3.1)
+    Communicator comm;                              // all the group's ranks (D3.1)
     std::vector<Communicator> tasks;                // one per GroupPlan::tasks, in input order;
-                                                    // null where this rank is not a member (sections 2, 3)
+                                                    // null where this rank is not a member (D3.2, D3.3)
 };
 
 struct Run {                                        // page 2's Run, as each rank holds it
-    RunPlan plan;                                   // on every rank
+    RunPlan plan;                                   // on every rank (D3.4)
     std::vector<std::shared_ptr<const Topology>>    topologies;    // only those this rank's group uses;
-    std::vector<std::shared_ptr<const Hamiltonian>> hamiltonians;  // null elsewhere (section 4)
-    Group        group;                             // a rank belongs to exactly one group (section 1)
-    Communicator leaders;                           // rank 0 of every group; null elsewhere (section 9)
+    std::vector<std::shared_ptr<const Hamiltonian>> hamiltonians;  // null elsewhere (D3.4)
+    Group        group;                             // a rank belongs to exactly one group (D3.1)
+    Communicator leaders;                           // rank 0 of every group; null elsewhere (D3.9)
 };
 
 const Communicator& task_comm(const Group& g, const GroupPlan& gp, const ForceProviderUse& u);
-    // finds u.task among gp.tasks; a name that matches no task stops the run at setup
+    // finds u.task among gp.tasks (D3.2); a name that matches no task stops the run at setup
 ```
 
-### Setup, in order (sections 1–5)
+### Setup, in order (D3.1–D3.5)
 
 ```cpp
 Run setup(const Communicator& world, const std::string& input) {
     Run run;
     if (world.rank() == 0) run.plan = read_run_plan(input);       // the inputs page
     broadcast(run.plan, world.handle(), 0);                       // D2.12
-    check_group_sizes(run.plan, world.size());                    // section 1: the sizes add up
+    check_group_sizes(run.plan, world.size());                    // D3.1: the sizes add up
     run.group.index = group_of(run.plan, world.rank());
     run.group.comm  = world.split(static_cast<int>(run.group.index), world.rank());
-    for (const TaskPlan& t : run.plan.groups[run.group.index].tasks)   // sections 2, 3
+    for (const TaskPlan& t : run.plan.groups[run.group.index].tasks)   // D3.2, D3.3
         run.group.tasks.push_back(run.group.comm.split(
             t.contains(run.group.comm.rank()) ? 0 : MPI_UNDEFINED, run.group.comm.rank()));
     run.leaders = world.split(run.group.comm.rank() == 0 ? 0 : MPI_UNDEFINED, world.rank());
-    receive_group_objects(run, world);       // section 4: rank 0 → leaders → group; shared objects once
-    create_force_providers(run);             // only on each force provider's task; checked collectively (section 4)
+    receive_group_objects(run, world);       // D3.4: rank 0 → leaders → group; shared objects once
+    create_force_providers(run);             // only on each force provider's task; checked collectively (D3.4)
     for (System& s : run.group.systems)
-        rebuild_local(s, run);               // atom arrays (every atom held), local terms (section 5)
+        rebuild_local(s, run);               // atom arrays (every atom held), local terms,
+                                             // the MM workspace of this rank's region (D3.5)
     return run;
 }
 
@@ -1185,39 +1780,46 @@ int main(int argc, char** argv) {
 }
 ```
 
-### Dividing the MM work and summing over ranks (sections 5, 6, 10)
+### Dividing the MM work and summing over ranks (D3.5, D3.6, D3.10)
 
 ```cpp
+void mm_forces(MmWorkspace& ws, const State& s, const Communicator& task, Evaluation& eval);
+    // D3.5, every step on every rank of the MM task: ws.gather(s.atoms.xyz), the kernels on
+    // this rank's region, ws.scatter_forces(eval.force), then sum_over_ranks(eval.force, task).
+    // The workspace is the CPU MM force provider's, one per system (page 2, D2.13 option D);
+    // MmWorkspace::rebuild, with the neighbor list, chooses the region and its terms.
+
 void rebuild_local_terms(const MmParameters& mm, const AtomArrays& atoms, const GlobalToLocal& map,
                          const Communicator& task, LocalTerms& out);
-    // D2.13, given this rank's place in the task.
-    // Phase 1 (identity mapping): an even slice of each term block (section 5).
-    // Domain decomposition: the terms this rank owns, by the rule of section 6.
+    // D2.13, given this rank's place in the task; the reference kernel's share (D3.5).
+    // Phase 1 (every atom held): an even slice of each term block.
+    // Domain decomposition: the terms this rank owns, by the rule of D3.6.
 
 void   sum_over_ranks(std::span<double> v, const Communicator& c);   // fixed order, the same bits on every rank
 double sum_over_ranks(double x, const Communicator& c);              // gather, then add in rank order
-    // every sum over ranks goes through these two (section 10); fixed point can replace them later
+    // every sum over ranks goes through these two (D3.10); fixed point can replace them later
 ```
 
-### Plugins and exchanges (sections 4, 8, 9)
+### Plugins and exchanges (D3.4, D3.8, D3.9)
 
 ```cpp
-enum class MpiMode : std::uint8_t {                 // declared by the plugin (section 8)
+enum class MpiMode : std::uint8_t {                 // declared by the plugin (D3.8)
     Serial,                                         // its task must have one rank
-    EngineMpi,                                      // takes the task's communicator as a Fortran handle
-    Worker                                          // its own MPI: a separate job, shared memory
+    EngineMpi,                                      // takes the task's communicator as a Fortran handle (option A)
+    Worker                                          // its own MPI: a separate job, shared memory (option B)
 };
 
-struct ExchangeLabel {                              // what travels between groups (section 9)
-    std::vector<double> control;                    // λ values
+struct ExchangeLabel {                              // what travels between groups (D3.9)
+    std::vector<double> control;                    // λ values (D2.4)
     double        temperature = 300.0;              // K
-    std::uint32_t hamiltonian = 0;                  // index into Run::hamiltonians
+    std::uint32_t hamiltonian = 0;                  // index into Run::hamiltonians (D3.4)
     std::uint32_t replica = 0;                      // for the output
     template <class F> void visit_members(F&& f) { f(control); f(temperature); f(hamiltonian); f(replica); }
 };
 
 void swap_labels(Run& run, std::size_t partner_group, ExchangeLabel& label);
-    // leaders swap on run.leaders, then broadcast inside the group; when and whether: the ensembles page
+    // D3.9: leaders swap on run.leaders, then broadcast inside the group;
+    // when and whether: the ensembles page
 ```
 
 ### Each use case on this design
@@ -1227,49 +1829,55 @@ uses:
 
 | Use case | Uses |
 |----------|------|
-| Plain MM | one group, one task "mm" over all its ranks; replicated data (section 5); domain decomposition later (section 6) |
+| Plain MM | one group, one task over all its ranks; every atom on every rank, one region per rank in the `MmWorkspace` (D3.5); domain decomposition later (D3.6) |
 | Several systems per rank | `Group::systems`, stepped in turn on all the group's ranks |
-| Alchemical change of atoms (TI, FEP, MBAR) | one group per λ window, or several windows in one group; λ exchange as labels (section 9) |
-| Parameter-interpolated TI (PITI) | the parameter view is derived on each rank from the broadcast path (D2.12); nothing new here |
+| Alchemical change of atoms (TI, FEP, MBAR) | one group per λ window, or several windows in one group; λ exchange as labels (D3.9) |
+| Parameter-interpolated TI (PITI) | the parameter view is derived on each rank from the broadcast path ([D2.12](02-data-structures.md#d212-broadcasting-with-mpi)); nothing new here |
 | Replica exchange, nonequilibrium switching | `Run::leaders`; `ExchangeLabel`; swaps inside a group in memory |
-| QM/MM | a `TaskPlan` "qm"; the plugin's communicator by its `MpiMode` (section 8) |
-| MM → QM/MM | one group with tasks "mm" and "qm"; U₀ and U₁ from one pass (section 7) |
-| ML/MM, pure ML | a `TaskPlan` "ml"; `MpiMode::Worker` when its MPI or libraries differ |
-| Several QM regions, ONIOM | one `TaskPlan` per region; overlapping tasks run in input order (section 3) |
+| QM/MM | the QM plugin on the group's one task, sharing its ranks and communicator with the MM force provider, or a `TaskPlan` "qm" over all or part of the ranks (D3.2, D3.3); the plugin's communicator by its `MpiMode` (D3.8) |
+| MM → QM/MM | one group, with tasks "mm" and "qm" or one task for both; U₀ and U₁ from one pass (D3.7) |
+| ML/MM, pure ML | as QM/MM, with an ML plugin (a `TaskPlan` "ml" when it needs other ranks); `MpiMode::Worker` when its MPI or libraries differ |
+| Several QM regions, ONIOM | one QM plugin per region, each on a task; overlapping tasks run in input order (D3.3) |
 
 ### What the later pages fill in
 
-- **The inputs page:** the input syntax for groups, tasks and virtual ranks,
-  and where each system's starting state comes from.
-- **The energy and plugin page:** the plugin header, the capability report
-  that declares `MpiMode`, and what crosses between the MM and QM tasks each
-  step.
-- **The neighbor-list page:** the pair list in local indices, with image
-  shifts, and how its work is divided among the ranks of a task.
-- **The PME page:** the reciprocal part across ranks: the distributed grid and
-  FFT.
-- **The integrators page:** constraints whose atoms sit on two ranks, once
-  domain decomposition is built.
-- **The QM and ML regions page:** the step schedule of the QM tasks.
-- **The ensembles page:** `ExchangePlan`, when exchanges happen, how they are
-  accepted, and how the output follows the replicas.
+- **The inputs page ([page 4](04-files-input-python.md)):** the input
+  syntax for groups, tasks and virtual ranks; where each system's starting
+  state comes from; what the groupfile converter writes (D3.3).
+- **The energy and plugin page ([page 5](05-plugins-mpi-and-library-versions.md)):**
+  the plugin header, the capability report that declares `MpiMode`, and what
+  crosses between the MM and QM tasks each step.
+- **The neighbor-list page ([page 6](06-neighbor-lists.md)):** the pair list
+  in the workspace's slots, with image shifts, and how the regions of D3.5
+  are balanced by their pair counts.
+- **The PME page ([page 7](07-pme-long-range.md)):** the reciprocal part
+  across ranks: the distributed grid and FFT.
+- **The integrators page ([page 8](08-integrators-constraints-extra-points.md)):**
+  constraints whose atoms sit on two ranks, once domain decomposition is
+  built.
+- **The QM and ML regions page ([page 9](09-qm-ml-regions.md)):** the step
+  schedule of the QM tasks.
+- **The ensembles page ([page 10](10-thermostats-barostats-ensembles.md)):**
+  `ExchangePlan`, when exchanges happen, how they are accepted, and how the
+  output follows the replicas.
 
 ## What else it affects
 
-- [Page 1](01-scope-and-roadmap.md): the use-case table's "Parallel" column is
-  answered by the tentative design above; the acceptance test's item 3 is met
-  by sections 5 and 10.
-- [Page 2](02-data-structures.md): its `Run` now holds only the objects this
-  rank's group uses, and one `Group` (section 4); its `Group` gains the
+- [Page 1](01-scope-and-roadmap.md): the use-case table's "Parallel" column
+  is answered by the tentative design above; the acceptance test's item 3
+  ([D1.2](01-scope-and-roadmap.md#d12-the-first-milestones-acceptance-test))
+  is met by [D3.5](#d35-dividing-one-systems-mm-work-among-the-ranks-of-its-task) and [D3.10](#d310-sums-over-ranks-and-reproducibility).
+- [Page 2](02-data-structures.md): its `Run` holds only the objects this
+  rank's group uses, and one `Group` ([D3.4](#d34-what-each-rank-receives)); its `Group` gains the
   communicators listed above; `ForceProviderUse::task` is resolved by
-  `task_comm`. Page 2 was changed to match.
+  `task_comm`; its `MmWorkspace` is what each rank of the MM task fills in
+  phase 1 (D3.5). Page 2's tentative design matches.
 - [Page 5](05-plugins-mpi-and-library-versions.md): its sections 3, 7 and 8
-  are now sections 4, 3 and 8 of this page, and will be removed from page 5
+  are now [D3.4](#d34-what-each-rank-receives), [D3.3](#d33-tasks-that-share-ranks) and [D3.8](#d38-handing-a-tasks-communicator-to-a-force-provider) of this page, and will be removed from page 5
   when it is rewritten.
 - [Old page 4](earlier/old-04-input-file-format.md): its sections 7 and 8 are
-  now sections 1 and 2 of this page.
-- [Page 6, neighbor lists](06-neighbor-lists.md): the neighbor list is built
-  in local indices; under replicated data each rank builds the pairs of its
-  share.
+  now [D3.1](#d31-dividing-the-ranks-into-groups) and [D3.2](#d32-dividing-a-groups-ranks-among-tasks) of this page.
+- [Page 6, neighbor lists](06-neighbor-lists.md): the CPU MM kernels' pair
+  list is built in the workspace's slots, one region per rank.
 - [Page 7, PME](07-pme-long-range.md): the reciprocal part needs its own
   division among the ranks, then a distributed FFT.

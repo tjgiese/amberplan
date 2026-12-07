@@ -20,7 +20,7 @@ is computed exactly once, by a rule every rank can apply to the same data.
 
 **What it needs from the design:** atom positions in one frame on every rank
 (the same fractional coordinates), so that two ranks never disagree about
-where a midpoint lies ([page 3](03-parallelization.md), section 6).
+where a midpoint lies ([D3.6](03-parallelization.md#d36-domain-decomposition-in-outline)).
 
 ## PITI
 
@@ -46,7 +46,7 @@ p(λ) = f(λ, p0, p1), and keeps the usual form of the energy, U(r; p(λ)).
 
 **What it needs from the design:** a parameter path in the Hamiltonian and a
 parameter view in each state, and kernel variants that collect the parameter
-sums ([page 2](02-data-structures.md), section 8).
+sums ([D2.8](02-data-structures.md#d28-parameter-interpolated-end-states-piti)).
 
 ## REST2
 
@@ -83,4 +83,4 @@ skewed box), a stage repeats with the next region along the same direction.
 
 **What it needs from the design:** a list, per stage, of the local atoms to
 send, rebuilt whenever the local atoms are re-sorted
-([page 3](03-parallelization.md), section 6).
+([D3.6](03-parallelization.md#d36-domain-decomposition-in-outline)).

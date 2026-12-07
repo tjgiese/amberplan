@@ -21,6 +21,6 @@ Time integrators; SHAKE and SETTLE; extra points (virtual sites).
   constraints.
 - [D2.9](02-data-structures.md#d29-particles-that-qmmm-adds-or-treats-differently):
   the particles QM/MM adds or treats differently.
-- [Page 3, section 6](03-parallelization.md#6-domain-decomposition-in-outline):
+- [Page 3, section 6](03-parallelization.md#d36-domain-decomposition-in-outline):
   constraints whose atoms sit on two ranks.
 - Most of the page is new.

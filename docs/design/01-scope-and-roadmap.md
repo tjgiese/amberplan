@@ -145,7 +145,7 @@ options yet.
 - **Item 3** checks the reproducibility of the
   [starting assumptions](#starting-assumptions-for-discussion): bit-identical
   results for a reference build only (see also
-  [page 3, sums over ranks](03-parallelization.md#10-sums-over-ranks-and-reproducibility)).
+  [page 3, sums over ranks](03-parallelization.md#d310-sums-over-ranks-and-reproducibility)).
 - **Item 4** proves the main structural change from sander and pmemd: no more
   one system per process.
 
@@ -268,7 +268,7 @@ design one consideration touches. "—" means nothing beyond plain MM.
 | Alchemical change of atoms (TI, FEP, MBAR) | every end state's particles in one topology; region annotations; control variables | λ windows in groups | regions; the groupfile converter | weights 1 − λ and λ; energies per force provider; dU/dλ | — | charges per end state | — | — | λ exchange, MBAR output |
 | Parameter-interpolated TI (PITI) | parameter path (a parameter builder); parameter view in the state | the view is rebuilt on each rank | the path | kernel variants that collect parameter sums | perturbed pairs in a short list | φ at the perturbed atoms | — | — | MBAR energies from the sums |
 | Replica exchange, nonequilibrium switching | λ, T and restraint centres in the state; two evaluation slots | exchanges between groups | — | trial evaluations | — | — | — | the plugin's state per slot | exchanges; protocols set λ(t) and add up the work |
-| QM/MM | the replaced MM terms in the parameter builder's output; link atoms in the Hamiltonian | a QM task with its own ranks | `&qmmm` becomes a Hamiltonian | the plugin interface, fragments, embedding | the embedding list | the long-range routes | constraints in the QM region | one region, link atoms | — |
+| QM/MM | the replaced MM terms in the parameter builder's output; link atoms in the Hamiltonian | a QM task, on the group's ranks or a part of them | `&qmmm` becomes a Hamiltonian | the plugin interface, fragments, embedding | the embedding list | the long-range routes | constraints in the QM region | one region, link atoms | — |
 | MM → QM/MM | one topology; kept and replaced term lists; two charge sets | the same ranks, or two groups building lists in tandem | two groupfile lines become one topology and two Hamiltonians | U₀ and U₁ from one pass | one shared list | two charge sets in one pass | — | — | every λ from U₀ and U₁ |
 | ML/MM, pure ML | the ML region as a named selection | an ML task | the model files | the ML plugin; library versions | the documented format, with shifts | — | — | ML regions | — |
 | Several QM regions, ONIOM | several region annotations, checked for conflicts | several QM tasks | the regions | weights that may be negative | — | composite Ewald | — | fixed-charge iteration; ONIOM | — |
@@ -326,7 +326,7 @@ has no code listing; the code is in the tentative designs of the later
 pages. What the later pages fill in: each page's own tentative design, in
 the order of D1.3's map, and the stated tolerances of D1.2 (per term on
 [page 7](07-pme-long-range.md) for PME, and for sums over ranks on
-[page 3](03-parallelization.md#10-sums-over-ranks-and-reproducibility)).
+[page 3](03-parallelization.md#d310-sums-over-ranks-and-reproducibility)).
 
 ## What else it affects
 

@@ -13,8 +13,12 @@
 > are listed after the sections, and the
 > [tentative design](#tentative-design) names the option suggested for each
 > question. Each section compares its question with how GROMACS, LAMMPS and
-> sander/pmemd handle it, where their documentation could be checked
-> (D2.5, D2.6, D2.11 and D2.12 have no comparison yet). Carried over from
+> sander/pmemd handle it: GROMACS and LAMMPS as their own documentation
+> describes them, sander and pmemd as the Amber source code shows them (a
+> recent developer version; file paths are given from the top of the Amber
+> tree). GROMACS and LAMMPS are left out of D2.6, and GROMACS out of D2.12
+> and D2.14, because their documentation was not checked on those
+> questions. Carried over from
 > the first page 2 (2026-12-02): interleaved coordinates
 > (D2.2, which gains one option), one vector per term of small [structs](CPP_WORDS.md#struct-and-class)
 > (D2.3), members listed once for MPI (D2.12), public data for
@@ -350,8 +354,12 @@ Sharing follows from the table:
 - **GROMACS** joins everything before the run: `gmx grompp` reads the
   topology (`.top`), the coordinates (`.gro` or `.pdb`) and the run parameters
   (`.mdp`) and writes one binary run input file (`.tpr`), "the sole input file
-  for the MD program". The topology, the parameters and the state are
-  separated inside the program, not in the files.
+  for the MD program". The file describes the whole system and is made once,
+  before the run; it is not divided per rank. `gmx mdrun` divides the system
+  among its ranks itself
+  ([D2.13](#d213-atom-indices-when-the-atoms-are-divided-among-ranks)). The
+  topology, the parameters and the state are separated inside the program,
+  not in the files.
 - **LAMMPS** stores the per-atom data with the atoms: coordinates,
   velocities, forces, type and, depending on the atom style, charge, molecule
   id and the bonds, angles, dihedrals and impropers. The force-field
@@ -360,7 +368,9 @@ Sharing follows from the table:
 - **sander and pmemd** read the topology and its parameters from the prmtop
   (parm7) file and the coordinates from a separate restart file (inpcrd,
   rst7); the prmtop holds no coordinates. Inside the program the prmtop is
-  also the Hamiltonian, which is why QM/MM edits it (D2.5).
+  also the Hamiltonian, which is why QM/MM edits it (D2.5): sander reads it
+  into its large integer and real arrays, the same arrays its QM/MM setup
+  later edits, and pmemd into the arrays of its `prmtop_dat` module.
 
 None of the three keeps a Hamiltonian apart from the topology, as option C
 does. The closest is GROMACS's free-energy topology, which carries a second
@@ -371,7 +381,11 @@ Hamiltonians share one topology on one rank (D2.10).
 Sources: [gmx grompp](https://manual.gromacs.org/current/onlinehelp/gmx-grompp.html);
 [LAMMPS atom_style](https://docs.lammps.org/atom_style.html),
 [bond_coeff](https://docs.lammps.org/bond_coeff.html);
-[Amber file formats](https://ambermd.org/FileFormats.php).
+[Amber file formats](https://ambermd.org/FileFormats.php);
+Amber source: `AmberTools/src/sander/rdparm.F90` (`rdparm2`, the prmtop
+read into sander's arrays), `AmberTools/src/sander/set.F90` (the QM/MM
+edits of the same arrays), `src/pmemd/src/prmtop_dat.F90` (pmemd's prmtop
+arrays).
 
 ### Suggested choice: option C
 
@@ -511,10 +525,12 @@ The state keeps option B's interleaved array, in topology order: that is what
 files, plugins, MPI and the QM and ML codes read. The CPU MM force provider
 keeps its own working copy of the atoms it computes, in a layout chosen for
 its pair loops and bonded terms, in the same way a GPU code keeps its own
-device buffers. The idea comes from the Google AI example code
-(`docs/examples/GoogleAI_QMMMexample/`, `MM_KERNELS.md`), which packs each
-atom into a 32-byte record and sorts the atoms in space before it builds its
-neighbor list. Two things make the copy faster to work on than the state:
+device buffers. sander and pmemd already keep such a copy, sorted by the
+cells of their neighbor-list grid, for their pair loops (see "How other MD
+packages do it" below). The 32-byte layout comes from the Google AI example
+code (`docs/examples/GoogleAI_QMMMexample/`, `MM_KERNELS.md`), which packs
+each atom into a 32-byte record and sorts the atoms in space before it
+builds its neighbor list. Two things make the copy faster to work on than the state:
 
 - **Order in space.** The atoms are sorted by the cell of space they sit in,
   so atoms that are neighbors in space are neighbors in memory. A pair loop
@@ -585,7 +601,10 @@ SortedOrder sort_by_cell(const AtomArrays& atoms, std::span<const AtomId> mine,
 
 Everything indexed by packed slot (the neighbor list, the bonded term lists
 the kernels read) is rebuilt together with the order: the rule of
-[D2.13](#d213-atom-indices-when-the-atoms-are-divided-among-ranks).
+[D2.13](#d213-atom-indices-when-the-atoms-are-divided-among-ranks). The copy
+holds the parameters the kernels need (charges, Lennard-Jones types, the
+bonded terms) as well as the coordinates, so the MM kernels read nothing
+else: see [D2.13, option D](#option-d-every-rank-holds-every-atom-the-mm-kernels-work-on-a-sorted-copy-of-the-ranks-region).
 
 #### Variant C1: 32-byte records per atom (the Google AI example)
 
@@ -770,6 +789,17 @@ bonded kernels and the force scatter can still address single atoms.
   main atom arrays in place instead of keeping a sorted copy. Its neighbor
   lists hold atom pairs. Its KOKKOS package chooses the memory layout of its
   arrays at compile time, per device.
+- **sander and pmemd** (with PME) keep the coordinates in topology order and
+  give their pair loop a second copy, the "image" coordinates, sorted by the
+  cells of the neighbor-list grid and refreshed from the coordinates every
+  step. sander's pair loop reads the image coordinates and adds each force
+  straight into the atom's force through a back pointer from image to atom
+  (`bckptr`). pmemd keeps, per image, the interleaved coordinates
+  (`gbl_img_crd`) and, in parallel arrays, the charge and the Lennard-Jones
+  type, with maps from atom to image and back; the image forces are added
+  back to the atoms. That is option C's order in space, with option B's
+  interleaved layout inside the copy. **pmemd.cuda** sorts the atoms into
+  cells and, inside each cell, along a Hilbert space-filling curve.
 - **The Google AI example** in `docs/examples/` packs 32-byte records and
   sorts them by cell before each neighbor-list build: variant C1.
 
@@ -779,7 +809,9 @@ cluster layout; LAMMPS sorts the arrays everything else reads, which works
 because every part of LAMMPS addresses atoms through its own per-process
 index. Our design keeps the state in topology order for the QM and ML codes,
 files and plugins, and leaves the pair-loop layout to a copy inside the MM
-force provider. Sorting the state itself, as LAMMPS does, is a fourth
+force provider, as sander and pmemd already do with their image
+coordinates; what the copy adds to theirs is the packed layout (records or
+clusters). Sorting the state itself, as LAMMPS does, is a fourth
 possibility: it saves the copy but puts a sorted order in front of every
 plugin and file writer.
 
@@ -788,7 +820,12 @@ the neighbor-search grid,
 <https://manual.gromacs.org/current/reference-manual/algorithms/molecular-dynamics.html>);
 the LAMMPS documentation of `atom_modify`
 (<https://docs.lammps.org/atom_modify.html>) and of the KOKKOS package
-(<https://docs.lammps.org/Speed_kokkos.html>).
+(<https://docs.lammps.org/Speed_kokkos.html>);
+Amber source: `AmberTools/src/sander/nonbond_list.F90` (`grid_image`, the
+image coordinates in cell order), `AmberTools/src/sander/ew_directe.h`
+(forces added through the back pointer), `src/pmemd/src/img.F90` (the image
+arrays), `src/pmemd/src/nb_pairlist.F90` (`adjust_imgcrds`, the refresh
+every step), `src/pmemd/src/cuda/kNeighborList.cu` (the Hilbert curve).
 
 #### What still has to be chosen
 
@@ -988,15 +1025,24 @@ double bond_energy(const Topology& top, std::span<const double> xyz) {
 
 ### How other MD packages do it
 
-- **sander and pmemd** (the prmtop file): each bond is a record of three
-  integers in one flat integer array (`BONDS_INC_HYDROGEN`,
+- **sander and pmemd** read the same prmtop file. In it, each bond is a
+  record of three integers in one flat integer array (`BONDS_INC_HYDROGEN`,
   `BONDS_WITHOUT_HYDROGEN`): its two atoms, stored as offsets 3·(atom − 1)
   into the interleaved coordinate array "for runtime speed", and a bond type.
   The parameters are arrays over the types: `BOND_FORCE_CONSTANT` (k in
   kcal/mol/Å², E = k (r − r0)²) and `BOND_EQUIL_VALUE` (r0 in Å). Angles are
   records of four integers, dihedrals of five, and a dihedral's type indexes
-  five parameter arrays; a negative fourth atom marks an improper. This is
-  option A's layout, with a type table between the terms and the parameters.
+  five parameter arrays; a negative fourth atom marks an improper. In memory
+  the two programs differ:
+  - **sander** reads each bond section into its one large integer array, as
+    three separate lists (first atoms, second atoms, types), and keeps the
+    offsets: its bond loop indexes the coordinates with them directly. That
+    is option A's storage, with option B's one list per field inside it.
+  - **pmemd** reads each bond into a record of its two atoms and its type
+    (`bond_rec`: `atm_i`, `atm_j`, `parm_idx`), turning the offsets back into
+    atom numbers, and keeps the parameters in arrays over the types
+    (`gbl_rk`, `gbl_req`). That is option C, with a type index in each
+    record.
 - **LAMMPS** stores bonds, angles, dihedrals and impropers "on a per-atom
   basis", so they travel with their atoms between processors, and the
   coefficients per type (`bond_coeff`, `angle_coeff`, ...).
@@ -1005,16 +1051,22 @@ double bond_energy(const Topology& top, std::span<const double> xyz) {
   tables mark which parameters can be interpolated in free-energy runs.
 
 All three refer to parameters through a type, which keeps the parameter
-tables small. Option C can do the same (a type index in each struct) or keep
-the parameters in the struct; the choice does not change the layout of the
-term lists. LAMMPS's per-atom storage suits domain decomposition, because
-the terms move with the atoms; this page keeps the terms global and derives
-each rank's local terms instead (D2.13).
+tables small. Option C can do the same (a type index in each struct, as
+pmemd's `bond_rec` has) or keep the parameters in the struct; the choice
+does not change the layout of the term lists. LAMMPS's per-atom storage
+suits domain decomposition, because the terms move with the atoms; this
+page keeps the terms global and derives each rank's local terms instead
+(D2.13).
 
 Sources: [Amber file formats](https://ambermd.org/FileFormats.php);
 [LAMMPS atom_style](https://docs.lammps.org/atom_style.html),
 [bond_coeff](https://docs.lammps.org/bond_coeff.html);
-[GROMACS topology file formats](https://manual.gromacs.org/current/reference-manual/topologies/topology-file-formats.html).
+[GROMACS topology file formats](https://manual.gromacs.org/current/reference-manual/topologies/topology-file-formats.html);
+Amber source: `AmberTools/src/sander/rdparm.F90` (`rdparm2`, the bond
+sections read into three lists of the integer array),
+`AmberTools/src/sander/ene.F90` (`bond`, the offsets used as indices),
+`src/pmemd/src/gbl_datatypes.F90` (`bond_rec`), `src/pmemd/src/prmtop_dat.F90`
+(the bonds read into records, the offsets turned into atom numbers).
 
 ### Suggested choice: option C
 
@@ -1169,19 +1221,38 @@ and adds up the nonequilibrium work.
 - **LAMMPS** changes parameters during a run with `fix adapt` (pair
   coefficients, charges, diameters), following equal-style variables;
   `fix adapt/fep` is its variant for `compute fep` and `compute ti`.
-- **sander and pmemd** use one λ (option A, above).
+- **sander and pmemd** have one λ, `clambda` (option A, above). sander
+  weights its two end states by (1 − λ)^k and 1 − (1 − λ)^k, with k set by
+  `klambda` (1 by default). pmemd computes from λ a separate pair of weights
+  for each kind of interaction (bonded terms, electrostatics, van der Waals,
+  restraints, ...). By default they are all the same straight line; with
+  `gti_lam_sch = 1` the CPU code makes the electrostatics and van der Waals
+  weights follow a smooth step instead (6w⁵ − 15w⁴ + 10w³, w the linear
+  weight), and pmemd.cuda (built with its GTI free-energy code, the
+  default) lets each kind follow its own function of λ, read from a
+  lambda-schedule file.
 
 GROMACS's fixed set of named components is halfway between options A and B:
 several controls, but the names are built into the program. Option B lets
 the Hamiltonian declare the controls it needs, for example one per edge of an
 alchemical graph (D2.7), which a fixed list cannot express. LAMMPS's
 variables are general, but they are attached to parameters in the input
-script, not declared by an energy model.
+script, not declared by an energy model. pmemd shows the other half of
+option B: one control variable sets several weights, each with its own rule.
+Its smooth steps are the non-linear weight kinds that the `Weight` struct
+[below](#in-practice-how-the-engine-computes-weights-and-their-derivatives)
+leaves for later.
 
 Sources: [GROMACS mdp options, free energy](https://manual.gromacs.org/current/user-guide/mdp-options.html);
 [LAMMPS fix adapt](https://docs.lammps.org/fix_adapt.html),
 [fix adapt/fep](https://docs.lammps.org/fix_adapt_fep.html),
-[compute fep](https://docs.lammps.org/compute_fep.html).
+[compute fep](https://docs.lammps.org/compute_fep.html);
+Amber source: `AmberTools/src/sander/thermo_int.F90` (`mix_frcti`, the
+weights with `klambda`), `src/pmemd/src/ti.F90` (`ti_change_weights`, the
+weights per kind of interaction), `src/pmemd/src/gti.F90` (the kinds and the
+lambda-schedule file), `src/pmemd/src/cuda/gti_schedule_functions.h` (the
+schedule functions), `cmake/PMEMDCompilerFlags.cmake` (GTI, a pmemd.cuda
+build option, on by default).
 
 ### Suggested choice: option B
 
@@ -1297,12 +1368,15 @@ Several use cases change the MM parameters without changing the particles:
 Today, sander turns on QM/MM by **editing the topology in memory** after it
 reads the prmtop: the MM charges of the QM atoms are set to zero, so the MM
 electrostatics (including the Ewald sum) no longer see them; bonded terms
-whose atoms all lie in the QM region are deleted; with link atoms, the charge
-near the boundary can be redistributed over nearby MM atoms (sander's
-`adjust_q` option). In a multisander MM → QM/MM free-energy run, two rank
-groups read the **same prmtop**. One computes the plain MM energy with the
-topology as read; the other edits its copy and adds the QM energy. At run
-time the two groups hold different topologies for identical particles.
+whose atoms all lie in the QM region are deleted; with link atoms, the
+charges of the MM atoms bonded to the QM region are zeroed as well. The
+charge removed in this way, minus the QM region's charge, can be put back
+on a few MM atoms at the boundary or spread over all remaining MM atoms
+(sander's `adjust_q` option). In a multisander MM → QM/MM free-energy run,
+two rank groups read the **same prmtop**. One computes the plain MM energy
+with the topology as read; the other edits its copy and adds the QM energy.
+At run time the two groups hold different topologies for identical
+particles.
 
 ```mermaid
 flowchart TB
@@ -1326,7 +1400,7 @@ What the QM/MM edit does, written as data:
 | QM–QM and QM–MM electrostatics removed | the charges seen by the pairs and by PME | a second charge set with the region's charges zeroed. PME sums over all charges at once, so pairs can't be skipped there |
 | nonbonded pairs inside the region removed | the pairs between the region's atoms | a pair rule: left out of the shared pair list; the MM end state adds them back in a small loop over the region |
 | Lennard-Jones between the region and its environment kept | nothing | — |
-| boundary charge redistribution (link atoms) | the values of a few MM charges | the same second charge set |
+| boundary charge redistribution (link atoms) | the values of a few MM charges, or of all of them | the same second charge set |
 
 So the edit is two kinds of data: **which terms** a force provider evaluates, and
 **which charges** its electrostatics sees. Neither is a property of the
@@ -1492,8 +1566,59 @@ and U₁ from one evaluation, every λ and dU/dλ = U₁ − U₀ come at no cos
 the question is only how much of the work behind U₀ and U₁ is done once. In
 option C the data states it: block 0 and the Lennard-Jones pairs are computed
 once and count for both; the pair list is shared because the coordinates are.
-How the ranks share that work is on [page 3](03-parallelization.md#7-work-shared-by-an-mm--qmmm-pair),
+How the ranks share that work is on [page 3](03-parallelization.md#d37-work-shared-by-an-mm--qmmm-pair),
 and the two charge sets in one PME pass are on the PME page.
+
+### How other MD packages do it
+
+- **GROMACS** makes the QM/MM changes to the topology automatically in
+  `gmx grompp`, the step that writes the run input file (D2.1), before the
+  run: the MM charges of the QM atoms are zeroed; bonds of two QM atoms,
+  angles and settles with two or three, and
+  dihedrals with three or four are left out of the force-field evaluation;
+  Lennard-Jones between QM atoms is excluded, between QM and MM atoms kept.
+- **LAMMPS** leaves the changes to the input script. For the direct mode of
+  `fix mdi/qmmm`, the script deletes the bonds, angles, dihedrals and so on
+  between QM atoms (`delete_bonds`) and sets the QM atoms' charges to zero
+  (`set`). LAMMPS does not check that the bonded terms were removed.
+- **sander** edits its own arrays at setup. It rebuilds the bond, angle and
+  dihedral lists without the terms inside the QM region. A bond inside the
+  QM region to a hydrogen, which SHAKE must keep (`qmshake`), stays in the
+  list with a new bond type whose force constant is 0. It then saves the QM
+  atoms' charges and zeroes them in the main charge array, and with link
+  atoms zeroes the charges of the MM atoms bonded to the QM region too. The
+  `adjust_q` option puts the removed charge, minus the QM region's charge,
+  back on a few MM atoms at the boundary (`adjust_q = 1`: for each link, the
+  MM atom nearest the MM atom bonded to the QM region) or spreads it over all
+  remaining MM atoms (`adjust_q = 2`).
+- **pmemd** uses parameters that differ between end states in TI, on the
+  two regions of its single topology (D2.7). On the CPU, every bonded kernel
+  tests, term by term at every step, whether one of the term's atoms belongs
+  to region 1 or 2, and then weights the term by that region's weight (or,
+  for a term of softcore atoms, leaves it unscaled). The
+  reciprocal-space sum is computed twice, once with each region's atoms
+  left out, unless every TI atom has zero charge. pmemd.cuda copies the
+  bonded terms that touch a TI atom into separate TI lists, computed by a
+  kernel of their own, and sets the force constant of the original entries
+  to zero.
+
+GROMACS, LAMMPS and sander all edit the topology itself (option A): GROMACS
+and LAMMPS before the run, sander in memory at setup. pmemd's two codes show
+both sides of the cost table above: the CPU code tests a flag per term in
+every bonded loop (option B), the GPU code moves the TI terms into lists of
+their own once, at setup (option C's blocks). pmemd's CPU code also shows
+the point of the table at the top: PME needs a charge set per end state, so
+the reciprocal sum is run once per region.
+
+Sources: [GROMACS QM/MM](https://manual.gromacs.org/current/reference-manual/special/qmmm.html);
+[LAMMPS fix mdi/qmmm](https://docs.lammps.org/fix_mdi_qmmm.html);
+Amber source: `AmberTools/src/sander/set.F90` (`setbon`, `setang`,
+`setdih`), `AmberTools/src/sander/sander.F90` (the QM/MM setup calls),
+`AmberTools/src/sqm/qm_zero_charges.F90` (`qm_zero_charges`,
+`qmmm_adjust_q`), `src/pmemd/src/bonds.i` (the per-term TI test),
+`src/pmemd/src/pme_force.F90` (one reciprocal sum per region),
+`src/pmemd/src/cuda/gti_f95.cpp` (the TI bond list and the zeroed force
+constants).
 
 ### Suggested choice: option C
 
@@ -1660,6 +1785,28 @@ then QM regions), and each parameter builder states what it may receive.
 **Performance**
 - As option B or C.
 
+### How other MD packages do it
+
+- **sander**'s QM/MM setup removes terms by rebuilding the bond, angle and
+  dihedral lists in place, so the lists shrink and every later term moves.
+  The zero-force-constant bond types it adds for SHAKE go at the end of the
+  type table (D2.5). The setup steps run in an order written into
+  `sander.F90`, and each later step sees the shortened lists: option D's
+  fixed order, with option C's resizing but no index map.
+- **pmemd.cuda**'s TI setup does the opposite: it copies each bonded term
+  that touches a TI atom into a separate TI list and sets the force constant
+  of the original entry to zero, so the main lists keep their length and
+  every term keeps its position: option B's zeros, plus a separate block.
+
+Each change in these programs has its own code at a fixed place in the
+setup, so they show options D and B in use, not a way to combine several
+parameter builders. GROMACS and LAMMPS are not compared here.
+
+Sources: Amber source: `AmberTools/src/sander/set.F90` (`setbon`, the lists
+rebuilt and the bond types added), `AmberTools/src/sander/sander.F90` (the
+order of the setup calls), `src/pmemd/src/cuda/gti_f95.cpp` (the TI bond
+list and the zeroed force constants).
+
 ### Suggested choice: option A
 
 **Why:** in option A no parameter builder erases anything. All parameter builders work in the
@@ -1771,14 +1918,31 @@ struct AlchemicalParameterBuilder : ParameterBuilder {   // one per Hamiltonian
   two end states per topology, option A's scope.
 - **LAMMPS** has no end-state description; `fix adapt/fep` scales the pair
   coefficients and charges of chosen atom types during the run.
+- **sander** runs TI (`icfe = 1`) as exactly two groups of ranks, each with
+  its own prmtop for one end state. At every step the two groups exchange
+  their forces and energies and mix them with the λ weights. Softcore atoms
+  are named in each group's input (`scmask`); sander warns that pmemd's
+  `timask1`, `timask2`, `scmask1` and `scmask2` are not supported.
+- **pmemd** uses one prmtop that contains both end states. `timask1` and
+  `timask2` name the atoms of each end state's region, `scmask1` and
+  `scmask2` the softcore atoms among them, and the atoms outside both
+  regions are common to the two end states and computed once.
 
-Neither describes more than two end states. Option B's graph of end states
-in one topology goes beyond both; it is what the alchemical-network use case
-of page 1 asks for.
+None of them describes more than two end states: pmemd is option A in one
+system, sander option A in two systems. Option B's graph of end states in
+one topology goes beyond all of them; it is what the alchemical-network use
+case of page 1 asks for.
 
 Sources: [GROMACS topology file formats](https://manual.gromacs.org/current/reference-manual/topologies/topology-file-formats.html),
 [free-energy implementation](https://manual.gromacs.org/current/reference-manual/special/free-energy-implementation.html);
-[LAMMPS fix adapt/fep](https://docs.lammps.org/fix_adapt_fep.html).
+[LAMMPS fix adapt/fep](https://docs.lammps.org/fix_adapt_fep.html);
+Amber source: `AmberTools/src/sander/mdread2.F90` (two groups required for
+`icfe`), `AmberTools/src/sander/mdread1.F90` (the warnings for pmemd's
+masks), `AmberTools/src/sander/runmd.F90` (the exchange of forces and
+energies), `AmberTools/src/sander/thermo_int.F90` (`mix_frcti`, the
+mixing), `src/pmemd/src/mdin_ctrl_dat.F90` (`timask1`,
+`timask2`, `scmask1`, `scmask2`), `src/pmemd/src/ti.F90` (`ti_init_mask`,
+the per-atom region flags `ti_lst`).
 
 ### Suggested choice: option B, with option A as its one-edge case
 
@@ -1888,15 +2052,23 @@ perturbed atoms).
   potentials (`sc-alpha` > 0).
 - **LAMMPS** `fix adapt` sets parameters from a variable at each step: a
   parameter path written in the input script.
+- **sander and pmemd** mix the energies of the two end states, not their
+  parameters: sander mixes the energies and forces of its two groups
+  (D2.7), and pmemd weights the terms of each end state's region and adds
+  up the weighted energies (D2.4). No implementation of PITI was found in
+  this source tree.
 
 GROMACS already computes the parameters from λ at each step, as option B
 does. Option B makes the same idea general: the path is part of the
 Hamiltonian, and the parameters it gives at the current λ are the state's
-parameter view.
+parameter view. sander and pmemd use the energy mixing that PITI replaces.
 
 Sources: [GROMACS free-energy interactions](https://manual.gromacs.org/current/reference-manual/functions/free-energy-interactions.html),
 [mdp options, free energy](https://manual.gromacs.org/current/user-guide/mdp-options.html);
-[LAMMPS fix adapt](https://docs.lammps.org/fix_adapt.html).
+[LAMMPS fix adapt](https://docs.lammps.org/fix_adapt.html);
+Amber source: `AmberTools/src/sander/thermo_int.F90` (`mix_frcti`),
+`src/pmemd/src/ti.F90` (the region weights `ti_weights` and
+`ti_item_weights`).
 
 ### Suggested choice: option B
 
@@ -1964,16 +2136,34 @@ QM water with an M site, link atoms, and different constraints.
 - **LAMMPS** runs QM/MM through `fix mdi/qmmm`, which sends commands to an
   external QM code through the MolSSI Driver Interface (MDI); `fix qmmm` and
   `fix qmmm/xtb` are other routes.
-- **sander** turns on QM/MM by editing the topology in memory (D2.5).
+- **sander** turns on QM/MM by editing the topology in memory (D2.5), and
+  places the link atoms itself. At setup it finds each bond that crosses the
+  QM/MM boundary and adds a link atom of element `lnk_atomic_no` (hydrogen
+  by default) to the QM region. At every QM/MM evaluation it puts that atom
+  at the distance `lnk_dis` (1.09 Å by default) along the bond, and passes
+  the link atom's force on to the bond's QM and MM atoms by the chain rule.
+  pmemd does not run QM/MM (`ifqnt` must be 0).
+- **sander and pmemd** treat virtual sites (TIP4P's M) as "extra points":
+  atoms of type `EP` in the prmtop. Each one's frame is found from its
+  bonded neighbors at setup, the extra point is placed from its frame, and
+  its force is passed back to the frame atoms.
 
 Here the engine places the link atoms (a
-[starting assumption](#starting-assumptions-for-discussion)), so they are
-particles of the engine's own data; in GROMACS they exist only inside CP2K.
-That costs this design the link-atom rules, and gains the same link atoms for
-every QM plugin.
+[starting assumption](#starting-assumptions-for-discussion)), as sander
+does, so they are particles of the engine's own data; in GROMACS they exist
+only inside CP2K. That costs this design the link-atom rules, and gains the
+same link atoms for every QM plugin. sander's and pmemd's extra points are
+this page's virtual sites under another name: what the reader here turns
+into a virtual site, they recognize by its atom type `EP`.
 
 Sources: [GROMACS QM/MM](https://manual.gromacs.org/current/reference-manual/special/qmmm.html);
-[LAMMPS fix mdi/qmmm](https://docs.lammps.org/fix_mdi_qmmm.html).
+[LAMMPS fix mdi/qmmm](https://docs.lammps.org/fix_mdi_qmmm.html);
+Amber source: `AmberTools/src/sqm/qm_link_atoms.F90` (`identify_link_atoms`,
+`position_link_atoms`, `distribute_lnk_f`), `AmberTools/src/sander/qm_mm.F90`
+(the link atoms placed at every call), `AmberTools/src/sqm/qmmm_module.F90`
+(the defaults of `lnk_atomic_no` and `lnk_dis`), `src/pmemd/src/mdin_ctrl_dat.F90`
+(`ifqnt` not supported), `AmberTools/src/sander/extra_pts.F90` and
+`src/pmemd/src/extra_pnts_nb14.F90` (`define_frames`; the type `EP`).
 
 ## D2.10 Several systems per rank, and replicas
 
@@ -2034,9 +2224,13 @@ for (auto& sys : g.systems) step(sys);  // stepped in turn, or batched on a GPU
 - **LAMMPS**: `-partition` splits the MPI processes into partitions, and
   "each partition runs its own simulation"; all partitions execute the same
   input script. `temper`, `neb`, `prd` and other commands use them.
-- **sander and pmemd**: a groupfile and `-ng` run several groups of ranks in
-  one job, each line with its own input, output and restart files; the
-  tutorials' examples share one prmtop.
+- **sander and pmemd**: `-ng` and `-groupfile` split the MPI processes into
+  groups of equal size (the process count must be a multiple of the group
+  count; pmemd also accepts a processor map file that sizes the groups), one
+  per line of the groupfile. Each group's master takes its own line as its
+  command line, so each group has its own input, prmtop, coordinate, output
+  and restart files. `-rem` turns on replica exchange between the groups.
+  The tutorials' examples share one prmtop.
 
 All three are option A: one simulation per set of ranks. None runs several
 systems on one rank or shares data between them. Option B's sharing is what
@@ -2046,7 +2240,12 @@ Sources: [GROMACS mdrun features](https://manual.gromacs.org/current/user-guide/
 [LAMMPS command-line options](https://docs.lammps.org/Run_options.html),
 [multi-replica simulations](https://docs.lammps.org/Howto_replica.html);
 Amber tutorials [21](https://ambermd.org/tutorials/basic/tutorial21/index.php)
-and [42](https://ambermd.org/tutorials/advanced/tutorial42/index.php).
+and [42](https://ambermd.org/tutorials/advanced/tutorial42/index.php);
+Amber source: `AmberTools/src/sander/multisander.F90` (the groups and their
+groupfile lines), `AmberTools/src/sander/mdfil.F90` (`-ng`, `-groupfile`,
+`-rem`), `src/pmemd/src/multipmemd.F90` (`setup_groups`, the groups and
+the processor map file), `src/pmemd/src/get_cmdline.F90` (the same
+options).
 
 ### Suggested choice: option B
 
@@ -2125,6 +2324,53 @@ if (metropolis_accept(s.state.eval[s.state.committed].energy, trial.energy /* , 
   and PME grids. Switching slots costs nothing.
 - In QM/MM runs the QM force provider dominates every evaluation; the energy-only
   request helps FEP and MBAR only for the MM force providers.
+
+### How other MD packages do it
+
+- **GROMACS** writes, every `nstdhdl` steps, dH/dλ and the energy
+  differences ΔH to other λ states to `dhdl.xvg`; `calc-lambda-neighbors`
+  sets how many other states (−1, all of them, is recommended for MBAR).
+- **LAMMPS** `compute fep` recalculates the pair energy with perturbed
+  parameters at unchanged coordinates, and reports U₁ − U₀ (with the kspace
+  terms, if used), its Boltzmann factor, and the volume.
+- **sander** fills one energy record per evaluation
+  (`potential_energy_rec`): the total, each term (bond, angle, dihedral,
+  van der Waals, electrostatics, 1-4 terms, the QM/MM SCF energy, ...) and
+  `dvdl` for TI. In TI with the default linear mixing, dU/dλ is the
+  difference of the two groups' total energies, U₁ − U₀.
+- **pmemd** fills a similar record (`pme_pot_ene_rec`) and an array of
+  results with dU/dλ in it (`si_dvdl`). In TI it also keeps each end
+  state's energies term by term (`ti_ene`), and adds up the energy at every
+  MBAR λ inside the kernels, term by term, the softcore pair energies in the
+  pair loop included (`bar_cont`).
+- **pmemd** already uses a trial slot, written by hand for each move. Its
+  Monte Carlo barostat (`barostat = 2`) computes the forces at the trial
+  volume into a separate array and copies them over only if the move is
+  accepted; on rejection it scales the box back and keeps the forces it had.
+  Its replica-exchange code states the same rule for every kind of
+  exchange: compute the trial into the separate force buffer `trial_frc`,
+  and replace the forces with it only on success. In Hamiltonian replica
+  exchange each replica computes its own energy at its partner's
+  coordinates, and the replicas swap coordinates.
+
+pmemd's trial arrays are option B, repeated in each Monte Carlo move and
+exchange; option B puts the second slot in the state once, for all of them.
+GROMACS and pmemd compute the energies at other λ values as part of the
+step, which is this section's energy-only request; LAMMPS recalculates them.
+sander and pmemd keep their energies by kind of term; this design keeps them
+by force provider use, and recombines them with the weights at other λ, as
+pmemd does with its per-region energies.
+
+Sources: [GROMACS mdp options, free energy](https://manual.gromacs.org/current/user-guide/mdp-options.html);
+[LAMMPS compute fep](https://docs.lammps.org/compute_fep.html);
+Amber source: `AmberTools/src/sander/state.F90` (`potential_energy_rec`),
+`AmberTools/src/sander/thermo_int.F90` (`mix_frcti`, dU/dλ),
+`src/pmemd/src/energy_records.F90` (`pme_pot_ene_rec`),
+`src/pmemd/src/state_info.F90` (`si_dvdl`), `src/pmemd/src/ti.F90`
+(`ti_ene`, `bar_cont`, `ti_update_ene`), `src/pmemd/src/pairs_calc_ti_AUTO.i`
+(softcore energies at the MBAR λ values), `src/pmemd/src/barostats.F90`
+(`mcbar_trial`), `src/pmemd/src/remd_exchg.F90` (the rule for `trial_frc`,
+`hamiltonian_exchange`).
 
 ### Suggested choice: option B
 
@@ -2400,6 +2646,43 @@ bcast_vector(top.bonds, comm);
 **Performance**
 - Many small messages, which is irrelevant at setup.
 
+### How other MD packages do it
+
+- **sander**: the master reads all input, then one routine, `startup`,
+  broadcasts it. Each COMMON block of scalars goes in one `MPI_Bcast` that
+  starts at the block's first variable and gives its length, a count kept by
+  hand next to the block (`BC_MDI = 94`, with the comment "Be sure to update
+  if you change things"). The three large arrays that hold the topology
+  (integers, names, reals) go in one call each: option A's few-call
+  broadcast. Data in modules has its own routines; the QM/MM settings, for
+  example, are sent one member per call (option D).
+- **pmemd**: the master reads the input and the prmtop, then each data
+  module's broadcast routine is called in turn (`bcast_mdin_ctrl_dat`,
+  `bcast_amber_prmtop_dat`, ...). Each sends the module's scalars as COMMON
+  blocks, again one call per block with a count kept by hand
+  (`mdin_ctrl_int_cnt`, whose comment lists every addition); the other ranks
+  then allocate the arrays, and each array is sent with its own call. Arrays
+  of term records (`bond_rec`) are sent as raw bytes. That is option D, with
+  records sent as bytes as in option B.
+- **LAMMPS** gives its file readers a helper, `utils::read_lines_from_file`,
+  that reads lines of a file on MPI rank 0 only and broadcasts them.
+
+sander's three large arrays are the few-call broadcast this section keeps.
+Both programs depend on a member count kept by hand next to a member list:
+the "forgot to update a list" failure that option B's single member list and
+round-trip test are meant to prevent. Both send the sizes first and let each
+rank allocate its own arrays, as options B to D do with their sizes. LAMMPS's
+helper sends the input text rather than built objects. GROMACS is not
+compared here.
+
+Sources: [LAMMPS utility functions](https://docs.lammps.org/Developer_utils.html);
+Amber source: `AmberTools/src/sander/parallel.F90` (`startup`),
+`AmberTools/src/include/md.h` (`BC_MDI`), `AmberTools/src/sqm/qmmm_nml_module.F90`
+(the QM/MM settings broadcast), `src/pmemd/src/pmemd.F90` (the master's
+setup and the order of the broadcasts), `src/pmemd/src/mdin_ctrl_dat.F90`
+(`bcast_mdin_ctrl_dat`, `mdin_ctrl_int_cnt`), `src/pmemd/src/prmtop_dat.F90`
+(`bcast_amber_prmtop_dat`).
+
 ### Suggested choice: option B, with the pointer rules above
 
 **Why:** it keeps what was good about the old packed arrays (a couple of MPI
@@ -2477,7 +2760,7 @@ its time, and the two main kinds of run differ:
   coordinates, and the MM embedding potential, cheaply on the ranks that run
   it. When every rank holds every atom, that needs no communication at all,
   also when the MM and QM tasks share the same ranks
-  ([page 3, section 3](03-parallelization.md#3-tasks-that-share-ranks)).
+  ([D3.3, tasks that share ranks](03-parallelization.md#d33-tasks-that-share-ranks)).
 
 So a choice that pays off for one kind of run can complicate the other for
 little gain. Domain decomposition in the CPU path would bring migration,
@@ -2608,6 +2891,51 @@ ws.scatter_forces(eval.force);
 sum_over_ranks(eval.force, task);        // as in option A: every rank has every force
 ```
 
+**What the workspace holds: a compiled, self-contained copy.** `rebuild`
+copies in, with the atoms of the region and the atoms around it, everything
+the MM kernels read about them: each atom's charge (in its record) and
+Lennard-Jones type, the region's bonded terms with their atoms given as
+slots, and the excluded pairs as slot pairs. After a rebuild the kernels read
+nothing outside the workspace except the small tables that all atoms share
+(the Lennard-Jones parameters by pair of types, the Ewald tables). Between
+two rebuilds only the coordinates change, so `gather` copies only them; the
+parameters were copied once, at the rebuild. In that sense each rebuild
+*compiles* the rank's part of the system into a self-contained subsystem,
+laid out for its kernels. It is the same structure as D2.2's working copy,
+not a second one.
+
+The workspace serves the MM kernels only: the pair list and the bonded
+terms. The QM and ML force providers and the other plugins do not read it.
+Their calculations cannot be cut along the ranks' regions (a QM region may
+cross several regions, an ML model may need whole molecules or a whole
+neighborhood), so they receive their atoms in another form, through the
+plugin interface; [page 3](03-parallelization.md) discusses which.
+
+Whether the local bonded terms keep a type index or carry their own
+parameters (k and r0 for a bond, E = k (r − r0)²) is still open. Each term
+appears once in the workspace, so carrying the parameters costs little
+memory and saves one lookup per term; the shared term lists can keep their
+type indices either way ([D2.3](#d23-topology-and-parameters)). The page on
+the bonded terms chooses.
+
+A parameter that changes during the run must reach the workspace too: a λ
+step ([D2.4](#d24-control-variables-what-λ-is)), a protonation change in
+constant-pH MD, a new scaling factor for a [REST2](METHODS.md#rest2)
+replica. There are two ways:
+- rebuild the workspace when a parameter changes: simple, and needed at most
+  once per change;
+- keep both end-state values in each slot and mix them in the kernel: no
+  rebuild, but more memory per slot. pmemd.cuda does this for continuous
+  constant-pH MD (see "How other MD packages do it" below).
+
+The idea can be taken further: the integrator, the thermostat and the
+constraints could also run on the sorted copy, as in pmemd.cuda, so that the
+state in topology order is written only on output steps. On the CPU path
+that would remove option D's main benefit (everything outside the MM kernels
+sees one array in topology order), so here it is left to the GPU code, which
+keeps the whole system on the device in its own order anyway (see "Two
+kinds of work" above).
+
 **Benefits**
 - Everything outside the MM kernels sees one array in topology order on
   every rank: the QM and ML force providers, the integrator, constraints,
@@ -2640,6 +2968,9 @@ sum_over_ranks(eval.force, task);        // as in option A: every rank has every
   contiguously; with the force scatter that is a few tens of bytes per held
   atom per step, small next to a pair loop that visits each atom several
   hundred times.
+- The rebuild copies the parameters as well: a few more bytes per slot and
+  one pass over the region's bonded terms, once per rebuild (every 10–20
+  steps), not every step.
 - The gain is cache locality and aligned loads. Neither has been measured
   against option A's plain slices; it is a benchmark question.
 - Communication is option A's: cheap on one node, and small next to a QM or
@@ -2663,29 +2994,75 @@ why the design keeps domain decomposition possible (`n_owned`,
   one per MPI rank, each handling the particle-particle interactions of its
   members (option B in full). It can give PME a subset of ranks of its own
   (by default about a quarter, once a run has at least 12 threads), which
-  resembles a task on [page 3](03-parallelization.md#2-dividing-a-groups-ranks-among-tasks).
+  resembles a task on [page 3](03-parallelization.md#d32-dividing-a-groups-ranks-among-tasks).
   It can also run the short-range nonbonded forces on a GPU while the CPU
   computes bonded forces and PME at the same time.
 - **LAMMPS** partitions the box into non-overlapping subdomains, a regular
   grid of bricks by default or a tiled partition, and each process owns the
   atoms in its subdomain and keeps ghost copies of the atoms within the
   communication cutoff (option B in full).
-- **sander** is commonly described as using replicated data: every rank
-  holds every atom and the forces are summed over the ranks (option A). This
-  could not yet be checked against the Amber reference manual (its PDF was
-  too large to read here); check it before relying on it.
+- **sander** uses replicated data, as its source says: every rank holds
+  every atom (option A). The work is divided by giving each rank a slice of
+  each bonded-term list and a share of the cells of the neighbor-list grid.
+  Every step the forces are summed over the ranks, in a distributed sum
+  that leaves each rank the total forces on its own block of consecutive
+  atoms (a reduce-scatter). Each rank moves its own atoms, and the new
+  coordinates are then gathered on every rank. In TI runs the whole force
+  array is summed on the group's master instead, which mixes the two end
+  states' forces (D2.7) and broadcasts the result to its group.
+- **pmemd** (CPU) divides the atoms in space. It sorts the atoms by the
+  cells of a grid, gives each rank a range of consecutive cells, and makes
+  the rank the owner of the atoms there, in small groups ("pseudo-residue
+  fragments"); at constant volume each group goes to the rank of its first
+  atom's cell. Every rank holds the whole topology and atom arrays of full
+  length, but moves only its own atoms; it receives the coordinates of the
+  other atoms its pairs need from their owners, and sends the forces on
+  them back. Each rank computes the bonded terms that contain an atom it
+  owns, selected from the global term lists, in global atom numbers, and
+  selects them again whenever the atoms are redistributed. That is option B
+  with every atom's slot kept on every rank. An optional midpoint mode
+  (`midpoint = 1`) keeps only owned atoms and ghosts on each rank, in local
+  indices, and sends the bonded terms along with the atoms that move to
+  another rank: option C.
+- **pmemd and pmemd.cuda** also build compiled copies of the kind option D's
+  workspace is. At each pair-list build, pmemd copies each image's charge and
+  Lennard-Jones type next to its coordinates (`map_pairlist_imgs`); its pair
+  loop reads only those image arrays. pmemd.cuda sorts the atoms on the GPU
+  itself (D2.2). After each sort it copies every value it keeps per atom into
+  the new order: coordinates, velocities, charge, mass, the Lennard-Jones σ/ε
+  pair and, with continuous constant-pH MD (`iphmd = 3`), the charges and
+  Lennard-Jones values of both protonation states (`kNLRemapImage_kernel`).
+  It then points the bonded work units, the SHAKE constraints and the NMR
+  restraints at the atoms' new positions (`kNLRemapBondWorkUnits`,
+  `kNLRemapLocalInteractions`). pmemd's copy serves the pair loop only;
+  pmemd.cuda's serves the whole step, the integrator included.
 
-The contrast: GROMACS and LAMMPS divide the atoms because their runs are MM
-runs, scaled across many nodes, where the pair loop is the step. Our CPU path
-is aimed at QM/MM and ML runs, where the QM or ML step dominates; that is
-closer to sander's situation, and it is why the suggestion below keeps every
-atom on every rank and borrows the spatial ordering (option D) for the MM
-kernels only.
+The contrast: GROMACS, LAMMPS and pmemd divide the atoms because their runs
+are MM runs, scaled across many nodes, where the pair loop is the step. Our
+CPU path is aimed at QM/MM and ML runs, where the QM or ML step dominates;
+that is closer to sander's situation (in Amber, only sander runs QM/MM), and
+it is why the suggestion below keeps every atom on every rank and borrows
+the spatial ordering (option D) for the MM kernels only.
 
 Sources: the GROMACS user guide, "Getting good performance from mdrun"
 (<https://manual.gromacs.org/current/user-guide/mdrun-performance.html>);
 the LAMMPS developer guide, "Partitioning"
-(<https://docs.lammps.org/Developer_par_part.html>).
+(<https://docs.lammps.org/Developer_par_part.html>);
+Amber source: `AmberTools/src/sander/parallel.h` ("a replicated data
+paradigm"; each rank's block of atoms), `AmberTools/src/sander/ene.F90`
+(`bond`, a slice of the bond list per rank), `AmberTools/src/sander/nonbond_list.F90`
+(grid cells divided among the ranks), `AmberTools/src/sander/parallel.F90`
+(`fdist` and `fsum`, the force sum; `xdist`, the coordinate gather),
+`src/pmemd/src/parallel_dat.F90` (the atom owner map),
+`src/pmemd/src/parallel.F90` (`divide_atoms`, `distribute_crds`,
+`distribute_img_frcs`, `do_atm_distribution`), `src/pmemd/src/prfs.F90`
+(pseudo-residue fragments), `src/pmemd/src/bonds.F90` (`find_my_bonds`),
+`src/pmemd/src/nb_pairlist.F90` (`map_pairlist_imgs`),
+`src/pmemd/src/cuda/kNeighborList.cu` (`kNLRemapImage_kernel`,
+`kNLRemapBondWorkUnits`, `kNLRemapLocalInteractions`),
+`src/pmemd/src/mdin_ctrl_dat.F90` (`midpoint`), `src/pmemd/src/processor.F90`
+and `src/pmemd/src/parallel_processor.F90` (the midpoint mode's local arrays
+and the bonded terms sent with atoms).
 
 ### Suggested choice: option B's data model, with every atom held, and option D for the CPU MM kernels
 
@@ -2794,13 +3171,22 @@ private:
   `Pointers`, which gives each one direct access to the top-level objects
   (`atom`, `force`, `domain`, ...), and its code reads the per-atom arrays
   directly (`atom->nlocal`, the `Atom::x` array).
+- **sander and pmemd** keep their data public. pmemd keeps it in Fortran
+  modules whose variables every routine can read and write (`prmtop_dat.F90`
+  makes only three of its helper routines private; the pair list
+  `gbl_ipairs` is a public module variable too). sander keeps it in COMMON
+  blocks (`md.h`) and in its large arrays.
 
-In practice that is close to option B: classes where there is something to
-protect, direct access to the large arrays the kernels loop over. GROMACS
-and sander were not compared here.
+In practice LAMMPS is close to option B: classes where there is something
+to protect, direct access to the large arrays the kernels loop over. sander
+and pmemd make everything public, including data that has a rule, such as
+the pair list. GROMACS was not compared here.
 
 Sources: [LAMMPS code organization](https://docs.lammps.org/Developer_org.html),
-[atom data](https://docs.lammps.org/Developer_atom.html).
+[atom data](https://docs.lammps.org/Developer_atom.html);
+Amber source: `src/pmemd/src/prmtop_dat.F90` (the `private` statement),
+`src/pmemd/src/nb_pairlist.F90` (`gbl_ipairs`), `AmberTools/src/include/md.h`
+(COMMON blocks).
 
 ### Suggested choice: option B
 
@@ -3017,7 +3403,7 @@ struct ForceProviderUse {
     std::size_t charge_set = 0;                         // which charges its electrostatics sees
     std::size_t particles  = 0;                         // QM/ML force providers: a selection in the topology
     Weight      weight;
-    std::string task;                                   // which rank task runs it (page 3, section 2)
+    std::string task;                                   // which rank task runs it (page 3, D3.2)
 };
 
 struct QmMmCoupling {                                   // link atoms and embedding: the QM regions page
@@ -3113,10 +3499,13 @@ struct Clusters {
     std::vector<ClusterPair>                 pairs;
 };
 
-class MmWorkspace {                                     // one per system on this rank (D2.13, option D)
+class MmWorkspace {                                     // one per system on this rank (D2.13, option D);
+                                                        // the MM kernels read nothing else
 public:
     void rebuild(const AtomArrays& atoms, const Box& box, const Communicator& task);
-    void gather(std::span<const double> xyz);           // every step: state -> working copy
+        // with the neighbor list: sort, then copy coordinates AND parameters (q, LJ type,
+        // bonded terms, exclusions) into slots; again when a parameter changes (D2.13)
+    void gather(std::span<const double> xyz);           // every step: coordinates only
     void scatter_forces(std::span<double> force) const; // every step: working copy -> state (+=)
 private:
     SortedOrder order_;
@@ -3142,7 +3531,7 @@ struct Group {
     // its communicator and tasks: page 3's tentative design
 };
 
-struct Run {                                            // as one rank holds it (page 3, section 4)
+struct Run {                                            // as one rank holds it (page 3, D3.4)
     std::vector<std::shared_ptr<const Topology>>    topologies;    // each sent once to every group that uses it
     std::vector<std::shared_ptr<const Hamiltonian>> hamiltonians;  // likewise; null where this rank's group has no use
     Group group;                                                   // a rank belongs to exactly one group
