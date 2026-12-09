@@ -35,3 +35,13 @@ page 2, D2.2 (the CPU MM kernels' working copy, variants C1 and C2).
 ## On how the page should be organized
 
 > If I could offer a suggestion. Right now there's a series of design options, and then you offer a suggestion. Instead, perhaps there should be a section that reads "Google AI's comments" where it summarizes the design that it would choose. Then have a section that reads "Claude's rebuttal to Google AI's comments", Finally, there should be a section with your suggesion, which I believe already exists.
+
+## On the suggested choice of D2.2 and the rebuttal
+
+Quoting the suggested choice ("Suggested choice: option C: the interleaved
+state, and a packed, spatially sorted layout in the CPU MM kernels from the
+start / Why: / The state layout is option B:"):
+
+> I think readers will find this confusing: The header says option C, but then the first bullet pint says option B.
+>
+> Your rebuttal reads like you prefer option C1, but then your suggestion is C1 or C2. Should the rebuttal be ignored? Are you not confident about it?

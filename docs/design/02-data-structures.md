@@ -1076,6 +1076,16 @@ The design Google AI would choose:
 
 ### Claude's rebuttal to Google AI's comments
 
+**What this rebuttal is about: how to build C2, not whether to choose C2
+or C1.** Google AI's points 2, 3, 4 and 6 are changes to C2 as this page
+describes it. The rebuttal rejects those four changes and keeps C2 as
+GROMACS builds it: clusters formed by position in space, a Lennard-Jones
+type per lane, exclusion masks. Nothing below is an argument for C1; the
+choice between C1 and C2 stays with the benchmark, for the reason the
+suggested choice below gives. Every point was checked against the GROMACS
+or pmemd source code, or computed; the lane counts are estimates and are
+marked as such.
+
 Points 1 and 5 agree with this page. Points 2, 3, 4 and 6 would change the
 data structures, and none of them is suggested here, for the reasons below.
 Remarks on Google AI's code that do not bear on the data structures (the
@@ -1084,11 +1094,13 @@ from Amber's) are in
 [`CLAUDE_REBUTTAL.txt`](../examples/GoogleAI_NonbondEval/CLAUDE_REBUTTAL.txt),
 next to the PDF.
 
-- **C2 (point 1).** The advantage it gives is the one the
+- **C2 (point 1): agreed, as far as it goes.** Its argument is the one the
   [comparison table](#comparing-the-layouts-for-the-pair-loop) already
-  credits to C2. Nothing was measured, so C1 or C2 is still for the
-  benchmark, and the benchmark must include the costs this argument leaves
-  out: the parameter gathers and the exclusion masks.
+  credits to C2, and nothing in this rebuttal weakens it. But it counts
+  only memory loads, and leaves out costs a real kernel has: the parameter
+  gathers (in both variants), and in C2 the exclusion masks and the pairs
+  beyond the cutoff that it computes and throws away. A measurement weighs
+  those; the argument alone does not choose C2.
 - **One type per cluster (point 2) works against the order in space.** A
   cluster is worth having because its W atoms are close together: a
   cluster pair is listed when the two clusters come within the cutoff, and
@@ -1140,28 +1152,40 @@ next to the PDF.
     In single precision, as a later mixed-precision build would use, each
     such pair leaves an error of 4 × 10⁻⁴ to 2 × 10⁻³ kcal/mol, over tens
     of thousands of bonded pairs.
-  - With C1's atom-pair list, pmemd's way is cheaper still: excluded pairs
-    never enter the list, and a separate pass computes only their Ewald
-    correction. With C2, the mask stays.
+  - In C1 the question does not arise: as in pmemd, excluded pairs are
+    left out of its atom-pair list, and a separate pass computes their
+    Ewald correction. In C2 the mask stays.
 
 ### Suggested choice: option C: the interleaved state, and a packed, spatially sorted layout in the CPU MM kernels from the start
 
+Option C has two parts: the state, laid out as in option B, and a packed
+copy of the atoms for the CPU MM kernels (variant C1 or C2).
+
 **Why:**
-- The state layout is option B: the work outside
-  the MM kernels (files, plugins, MPI, QM and ML codes, the integrator)
-  reads interleaved coordinates in topology order, and option B serves it
-  best. The SoA argument comes from GPUs, and the GPU code keeps its own
-  buffers in its own layout.
-- The CPU MM kernels plan on their own packed, sorted layout from the first
+- **The state uses option B's layout,** interleaved and in topology order,
+  because the work outside the MM kernels (files, plugins, MPI, QM and ML
+  codes, the integrator) reads coordinates that way. The SoA argument
+  (option A) comes from GPUs, and the GPU code keeps its own buffers in its
+  own layout.
+- **The CPU MM kernels get their own packed, sorted copy** from the first
   version, rather than adding it later: the pair loop is where the CPU time
   of an MM step goes, and the order in space and an aligned layout are what
   it needs. Since the copy belongs to the CPU MM force provider, nothing
   outside it depends on the choice.
-- Which variant, C1 or C2, is decided by the benchmark of the first pair
-  kernel, with a plain option-B kernel kept as the reference. The benchmark
-  uses a realistic kernel: a solvated protein from the acceptance tests
-  with its full Lennard-Jones type table, real-space Ewald, the exclusions,
-  and a 12-6-4 ion.
+- **C1 or C2: the benchmark of the first pair kernel decides.** This page
+  does not choose between them yet, and the rebuttal above does not either:
+  it rejects Google AI's changes to C2, not C2 itself. C2 moves the least
+  memory per pair and is GROMACS's design. C1 is simpler code and computes
+  fewer pairs beyond the cutoff: C2 computes every atom pair of a listed
+  cluster pair (padding lanes included), then throws away those beyond the
+  cutoff. Our reference kernel works in double precision with an accurate
+  erfc, so each thrown-away pair costs more than in a fast single-precision
+  kernel, and that could cancel what C2 saves in memory traffic. Only a
+  measurement shows which effect is larger. The benchmark uses a realistic
+  kernel: a solvated protein from the acceptance tests with its full
+  Lennard-Jones type table, real-space Ewald, the exclusions, and a 12-6-4
+  ion. A plain kernel that reads the state's interleaved array directly
+  (option B) is kept as the reference both are tested against.
 - **The Lennard-Jones parameters:** each lane keeps its own atom's type,
   and the kernel gathers from a square table of {A, B} entries built in the
   working copy (way (a) of
