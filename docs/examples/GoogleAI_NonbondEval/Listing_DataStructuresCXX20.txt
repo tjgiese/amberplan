@@ -1,0 +1,34 @@
+#include <array>
+#include <cstdint>
+#include <span>
+#include <vector>
+#include <immintrin.h> // AVX2
+
+constexpr int W = 4; // 256-bit AVX2 (4 doubles)
+
+struct alignas(64) Cluster {
+    std::array<double, W> x;
+    std::array<double, W> y;
+    std::array<double, W> z;
+    std::array<double, W> q;
+    uint16_t type;   // Shared by all W atoms in this cluster
+    uint8_t  count;  // Number of real atoms (1..W); remainder are padded
+};
+
+struct alignas(16) LJParam {
+    double A;
+    double B;
+};
+
+// Flat Ntype x Ntype table for custom pairwise parameters
+class LJTable {
+    size_t n_types_;
+    std::vector<LJParam> table_;
+public:
+    explicit LJTable(size_t n_types) : n_types_(n_types), table_(n_types * n_types) {}
+    
+    [[nodiscard]] inline const LJParam& operator()(uint16_t t_i, uint16_t t_j) const noexcept {
+        return table_[static_cast<size_t>(t_i) * n_types_ + t_j];
+    }
+};
+

@@ -80,6 +80,13 @@ the pages before it.
    suggested choice: how GROMACS, LAMMPS and sander/pmemd handle the
    question, each fact checked against the package's own documentation and
    linked, then how the options compare. Leave out what could not be checked.
+   When an outside proposal for the decision has been supplied (another
+   AI's answer, kept in `docs/examples/`), two more parts come after the
+   options and before the suggested choice: **"<Source>'s comments"**,
+   summarizing the design it would choose, and **"Claude's rebuttal to
+   <Source>'s comments"**, saying where it agrees and disagrees and why.
+   Remarks on the proposal's code that do not bear on the decision go in a
+   `CLAUDE_REBUTTAL.txt` next to the proposal, not on the page.
 6. **Starting assumptions (for discussion).** What the suggestions take as
    given (the earlier "decided" points), each with the sections that depend
    on it.

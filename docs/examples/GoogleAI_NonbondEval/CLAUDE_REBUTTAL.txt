@@ -1,0 +1,172 @@
+CLAUDE'S REBUTTAL: simd_md_1264_ewald_guide.pdf (Google AI)
+Written by Claude, 2026-12-09, for the amberplan design committee.
+
+What this file covers
+---------------------
+The PDF answers five questions the operator asked Google AI about the CPU
+pair kernel (the questions are kept verbatim in
+docs/sources/operator-session-2026-12-09.md). Its points about the data
+structures (clusters of one atom type, exclusions without masks, the 12-6-4
+coefficient in every table entry, the choice of cluster layout) are discussed
+on the design page where that decision is made:
+
+    docs/design/02-data-structures.md, D2.2:
+    "Google AI's comments" and "Claude's rebuttal to Google AI's comments"
+
+This file covers what is not a data-structure question: the accuracy of
+the PDF's erfc approximation, the conventions and units in its code that
+differ from Amber's, and smaller errors. Nothing here changes the design
+pages; it matters if any of the PDF's code is ever reused.
+
+The PDF's code is also kept as separate files beside it (Listing_*.txt);
+each point below names the listing it concerns. Listing_UpdatedAVX2InnerLoop.txt
+(the 12-6-4 kernel without Ewald) is not visible in the PDF's text; it adds
+nothing beyond the other listings.
+
+Every number below was checked: the approximation by running the PDF's
+algorithm in double precision (a scalar copy of fast_erfc_exp_avx2), the
+Amber facts against the Amber source (src/pmemd/src).
+
+
+1. The erfc approximation (PDF pages 8-9; Listing_FastVectorizedErfcAVX2.txt)
+-----------------------------------------------------------------------------
+The PDF says the 5-term Abramowitz & Stegun formula, with its own exp(-x^2),
+"yields ~1.5e-7 relative accuracy". That is wrong in two ways.
+
+a) The 1.5e-7 of Abramowitz & Stegun 7.1.26 is a bound on the ABSOLUTE
+   error of erf (and so of erfc), not the relative error. erfc falls
+   quickly with x, so the relative error grows toward the cutoff.
+
+b) The PDF's own exp(-x^2) is less accurate than the formula needs. It uses
+   a degree-5 Taylor polynomial on [-ln2/2, ln2/2], whose truncation error
+   is about r^6/720: up to 3.2e-6 relative. The erfc result is multiplied by
+   this exp, so it inherits that error.
+
+Measured, running the PDF's algorithm in double precision:
+
+    max relative error of exp(-x^2), 0 <= x < 4      3.2e-6
+    max absolute error of erfc(x),   0 <= x < 4      1.4e-6   (not 1.5e-7)
+
+    x = beta*r   erfc(x)     absolute error   relative error
+    0.5          4.80e-01    -3.4e-07         -7.1e-07
+    1.0          1.57e-01    -1.3e-07         -8.5e-07
+    2.0          4.68e-03    +1.2e-07         +2.7e-05
+    2.5          4.07e-04    +8.3e-08         +2.1e-04
+    3.0          2.21e-05    +1.5e-08         +6.6e-04
+    3.12         1.02e-05    +8.5e-09         +8.3e-04
+    3.5          7.43e-07    +1.1e-09         +1.5e-03
+
+With typical Ewald settings erfc(beta*r) is about 1e-5 at the cutoff
+(x about 3.1; Amber's default direct-sum tolerance is 1e-5). So the relative
+error of the real-space term near the cutoff is close to 1e-3. Over most of
+the range the error is about 1e-6: the accuracy of single precision.
+
+Two more consequences:
+- The force uses the approximate erfc and the approximate exp separately,
+  so it is not exactly the derivative of the energy computed from the same
+  functions. Energy conservation tests will see that.
+- It is not acceptable for the double-precision reference build. pmemd, by
+  default (eedmeth = 1), interpolates erfc from a cubic-spline table
+  (gbl_eed_cub, src/pmemd/src/pme_direct.F90) and measures and reports the
+  table's largest relative error at setup (chk_switch,
+  src/pmemd/src/pme_setup.F90). A new reference kernel should do as well
+  or better: std::erfc, a vectorized erfc accurate to double precision, or
+  a table that is checked the same way. A fast approximation can belong to
+  a later mixed-precision build, tested for energy drift.
+
+
+2. Traps in the code: conventions and units that differ from Amber's
+--------------------------------------------------------------------
+a) A and B are swapped relative to Amber. The PDF writes
+       U(r) = B r^-12 - A r^-6 - C r^-4
+   and its LJ1264Param comments say "A: r^-6 coefficient, B: r^-12
+   coefficient" (Listing_MemoryAlignmentforABC.txt; the kernels in
+   Listing_TheAVX2ClusterClusterForceKernel.txt,
+   Listing_UpdatedAVX2InnerLoop.txt and Listing_CompleteCombinedKernel.txt
+   use the same naming). In Amber's parm7, LENNARD_JONES_ACOEF multiplies r^-12 and
+   LENNARD_JONES_BCOEF multiplies r^-6:
+       E = A/r^12 - B/r^6 - C/r^4
+   (pmemd: f12 = cn1(ic)*r^-12, f6 = cn2(ic)*r^-6,
+   evdw = f12 - f6 - f4; src/pmemd/src/pairs_calc_lj1264.i). Filling the
+   PDF's A and B from parm7's ACOEF and BCOEF would swap repulsion and
+   attraction. The sign of C agrees with Amber's (LENNARD_JONES_CCOEF,
+   f4 = cn6(ic)/r^4, subtracted).
+
+b) The Coulomb constant is in GROMACS units. EwaldParams::ke
+   (Listing_CompleteCombinedKernel.txt) is given as
+   138.935458 kJ mol^-1 nm e^-2. Amber works in kcal/mol, Angstrom and e,
+   where the constant is 332.05 kcal mol^-1 A e^-2. And parm7's CHARGE
+   section stores each charge already multiplied by 18.2223
+   (= sqrt(332.05)), so with parm7 charges the constant in the kernel must
+   be 1. Using either 138.9 or 332.05 with parm7 charges gives wrong
+   energies.
+
+c) The Ewald coefficient is called alpha in the PDF; Amber calls it
+   ew_coeff, and the design pages call it beta. Same quantity.
+
+d) Aligned loads on unaligned memory. The kernels load and store the force
+   accumulators with _mm256_load_pd / _mm256_store_pd through a
+   std::array<double, W>& argument (all three kernel listings).
+   std::array<double, 4> is only
+   8-byte aligned; an aligned AVX load from an address that is not 32-byte
+   aligned crashes. The caller must guarantee the alignment (for example
+   alignas(32) on the accumulators), or the kernel must use
+   _mm256_loadu_pd.
+
+e) The 12-6-4 kernels (Listing_UpdatedAVX2InnerLoop.txt,
+   Listing_CompleteCombinedKernel.txt) use a type LJ1264Table that is never
+   defined (Listing_DataStructuresCXX20.txt defines only LJTable, which
+   holds A and B).
+
+
+3. Smaller errors and omissions in the PDF
+------------------------------------------
+- Its first table compares cache use: "PackedAtom: 32 bytes (2 atoms per
+  64-byte cache line)" against "Cluster: 128 bytes (2 exact 64-byte cache
+  lines)". Both are 32 bytes per atom; the row shows no difference. Its
+  later Cluster with a type and a count is 192 bytes, not 128 (discussed
+  on page 2).
+- "A 50 x 50 table of LJParam (16 bytes each) is only 40 KB, fitting
+  comfortably inside a modern CPU's L1/L2 data cache": typical L1 data
+  caches hold 32-48 KB, so it does not fit comfortably in L1. (With its
+  one-type-per-cluster design, the table is read once per cluster pair, so
+  it hardly matters there.)
+- "molecular dynamics engines (like GROMACS and LAMMPS) solve this using
+  three main strategies": GROMACS's SIMD kernel does not sort atoms by
+  type; it looks up each lane's parameters by the atom's type, or uses
+  per-atom parameters with a combining rule (checked in
+  src/gromacs/nbnxm/kernels_simd_4xm/kernel_inner.h, release-2023). LAMMPS
+  was not checked. Details on page 2, D2.2.
+- The kernels add forces to cluster I only, so they need a full list in
+  which every cluster pair appears twice: twice the pair work. The PDF
+  mentions Newton's third law as a production change.
+- No periodic boundary handling: a cluster pair carries no lattice shift.
+- Listing_TheAVX2ClusterClusterForceKernel.txt comments its 1/r^2 as a
+  "Fast inverse r^2 (use Newton-Raphson refinement if full double precision
+  is needed)", but _mm256_div_pd is an exact IEEE division: there is nothing
+  to refine. Newton-Raphson refinement belongs to approximate reciprocal
+  instructions (such as _mm256_rcp_ps, single precision only in AVX2).
+- No energy or virial accumulation.
+- Padding atoms at 1e10 and the self pair (r2 = 0) produce Inf, NaN or
+  out-of-range values in the erfc/exp code (the conversion of a huge
+  exponent to int32 overflows). The bitwise AND with the cutoff mask clears
+  them from the force, so the force is right; but any energy sum added
+  later must apply the same mask, and a debug build that traps
+  floating-point exceptions would stop in this kernel.
+
+
+4. What the PDF gets right
+--------------------------
+- Clusters (variant C2 on page 2) load into registers with no transpose:
+  the advantage page 2 already lists for C2.
+- Per-atom parameters with a combining rule avoid the type table, when
+  every table entry follows the rule (GROMACS does this).
+- The force formulas are correct:
+      12-6-4:  F/r = (12 B r^-12 - 6 A r^-6 - 4 C r^-4) r^-2   (its A/B naming)
+               = [ (12 B r^-6 - 6 A) r^-2 - 4 C ] r^-6
+      Ewald:   F/r = k qi qj [ erfc(beta r)/r
+                               + (2 beta/sqrt(pi)) exp(-beta^2 r^2) ] r^-2
+  and its code computes them as written.
+- One branch-free kernel per run is the right idea; page 2 suggests
+  getting it from a kernel variant chosen at run time (a template
+  parameter) rather than one kernel that always carries the 12-6-4 term.

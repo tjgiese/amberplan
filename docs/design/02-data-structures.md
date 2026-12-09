@@ -14,7 +14,8 @@
 > [tentative design](#tentative-design) names the option suggested for each
 > question. Each section compares its question with how GROMACS, LAMMPS and
 > sander/pmemd handle it: GROMACS and LAMMPS as their own documentation
-> describes them, sander and pmemd as the Amber source code shows them (a
+> describes them (GROMACS's SIMD pair kernel, in D2.2, as its source code
+> shows it), sander and pmemd as the Amber source code shows them (a
 > recent developer version; file paths are given from the top of the Amber
 > tree). GROMACS and LAMMPS are left out of D2.6, and GROMACS out of D2.12
 > and D2.14, because their documentation was not checked on those
@@ -23,6 +24,10 @@
 > (D2.2, which gains one option), one vector per term of small [structs](CPP_WORDS.md#struct-and-class)
 > (D2.3), members listed once for MPI (D2.12), public data for
 > passive structs (D2.14).
+>
+> **Added 2026-12-09, in D2.2:** how the Lennard-Jones parameters reach the
+> SIMD lanes (with 12-6-4), Google AI's comments on the packed layouts and
+> Claude's rebuttal, and the suggested choice extended from them.
 
 1. [D2.1 What a system is: topology, Hamiltonian and state](#d21-what-a-system-is)
 2. [D2.2 Coordinates, velocities and forces in memory](#d22-coordinates-velocities-and-forces)
@@ -655,9 +660,12 @@ void nonbonded(PackedAtoms& w, const NeighborCsr& nl, const LjTable& lj) {
 }
 ```
 
-`NeighborCsr` (one row of neighbor slots per atom) and `LjTable` (the
-Lennard-Jones parameters by pair of types) belong to the neighbor-list and
-energy pages; `pair_force` stands for the real-space Lennard-Jones plus
+`NeighborCsr` (one row of neighbor slots per atom, with the periodic image
+of each neighbor that [page 6](06-neighbor-lists.md) adds) belongs to the
+neighbor-list page; `LjTable` (the Lennard-Jones parameters by pair of
+types) is described in
+[the Lennard-Jones parameters in a SIMD pair loop](#the-lennard-jones-parameters-in-a-simd-pair-loop)
+below; `pair_force` stands for the real-space Lennard-Jones plus
 Coulomb force divided by r, and `coulomb` for the real-space Coulomb
 potential of a unit charge, erfc(βr)/r.
 
@@ -730,24 +738,28 @@ struct alignas(64) ClusterForce { std::array<double, W> fx, fy, fz, phi; };
 struct ClusterPair {
     std::uint32_t i, j;                                  // cluster indices
     std::uint32_t mask;                                  // W*W bits: which atom pairs count
-};                                                       // (exclusions, i == j, each pair once)
+                                                         // (exclusions, i == j, each pair once)
+    std::uint32_t shift;                                 // periodic image of cluster j (page 6)
+};
 
 struct Clusters {                                        // variant C2's working copy
     std::vector<Cluster>                     cluster;    // ceil(n / W), last one padded
     std::vector<std::array<std::int32_t, W>> lj_type;    // per cluster; padding atoms: an inert type
     std::vector<ClusterForce>                force;
     std::vector<ClusterPair>                 pairs;      // the cluster-pair list
+    std::vector<std::array<double, 3>>       shift_vec;  // lattice vectors the shifts name, from the box
 };
 
 void nonbonded(Clusters& w, const LjTable& lj) {
     for (const ClusterPair& p : w.pairs) {
         const Cluster& ci = w.cluster[p.i];
         const Cluster& cj = w.cluster[p.j];
+        const auto [sx, sy, sz] = w.shift_vec[p.shift];  // the image of cluster j: r_j + s
         for (int a = 0; a < W; ++a)                      // each i atom against all W j atoms:
             for (int b = 0; b < W; ++b) {                // the b loop is one SIMD operation
                 if (!(p.mask >> (a * W + b) & 1u)) continue;   // a SIMD kernel masks instead
-                const double dx = ci.x[a] - cj.x[b], dy = ci.y[a] - cj.y[b],
-                             dz = ci.z[a] - cj.z[b];
+                const double dx = ci.x[a] - cj.x[b] - sx, dy = ci.y[a] - cj.y[b] - sy,
+                             dz = ci.z[a] - cj.z[b] - sz;
                 const double g = pair_force_cut(dx * dx + dy * dy + dz * dz,   // 0 beyond
                                                 ci.q[a] * cj.q[b],              // the cutoff
                                                 lj(w.lj_type[p.i][a], w.lj_type[p.j][b]));
@@ -762,6 +774,14 @@ void nonbonded(Clusters& w, const LjTable& lj) {
 An atom's place in the copy is cluster `slot / W`, lane `slot % W`, so the
 bonded kernels and the force scatter can still address single atoms.
 
+Each cluster pair names the periodic image of cluster j it means, as an
+index into a short table of lattice vectors that is rebuilt when the box
+changes. [Page 6](06-neighbor-lists.md) suggests a periodic image in every
+neighbor list from development step 4, and C1's atom-pair list carries one
+too. GROMACS and pmemd store one image per group of pairs that share the
+same i (pmemd in the top bits of the group's first entry), which saves
+memory; the illustration stores one per pair.
+
 #### Comparing the layouts for the pair loop
 
 | | B: the state's interleaved array | C1: 32-byte records | C2: clusters of W |
@@ -772,8 +792,103 @@ bonded kernels and the force scatter can still address single atoms.
 | Neighbor list | atom pairs | atom pairs (CSR rows) | cluster pairs with W × W bit masks |
 | Work wasted | none | none | padding atoms, and atom pairs beyond the cutoff inside a listed cluster pair (computed, then masked) |
 | Exclusions | a per-pair check | a per-pair check | bits in the mask |
+| Lennard-Jones parameters ([below](#the-lennard-jones-parameters-in-a-simd-pair-loop)) | both types from another array, then a table lookup per pair | the 4 neighbors' types from a parallel array, then a gather of 4 table entries | per i atom and j cluster: the W types in one load, then a gather of W table entries |
 | Order in space | topology order: scattered | sorted | sorted |
 | Code to write and test | the least | a gather, a scatter, the sort | the most: the cluster-pair list builder, masks, padding |
+
+#### The Lennard-Jones parameters in a SIMD pair loop
+
+Every pair needs the Lennard-Jones coefficients of its two atoms. Amber
+stores them per pair of atom types, not per atom: parm7 holds A and B for
+every pair of types (`LENNARD_JONES_ACOEF` and `LENNARD_JONES_BCOEF`, found
+through `NONBONDED_PARM_INDEX`), and, for the 12-6-4 model of metal ions,
+a third coefficient C (`LENNARD_JONES_CCOEF`):
+
+E_LJ = A/r¹² − B/r⁶ − C/r⁴ (A in kcal/mol·Å¹², B in kcal/mol·Å⁶, C in
+kcal/mol·Å⁴; C = 0 without 12-6-4)
+
+Most entries follow the Lorentz–Berthelot combining rule from each type's
+R* and ε, but not all: pair-specific changes (ParmEd's `changeLJPair`, the
+12-6-4 coefficients) are written straight into the table, which is why it
+is kept per pair. The operator expects custom pair parameters and 40 or
+more types.
+
+In a SIMD loop the W lanes of a register hold W different pairs, so the
+kernel needs W table entries at once, from W places in the table: a
+**gather**. (CPUs have a gather instruction; GROMACS, below, loads the
+entries one by one and transposes them instead, as C1 does with
+coordinates.) There are three ways to get the parameters into the lanes.
+
+**(a) Each lane keeps its own atom's type, and the kernel gathers from the
+table.** The working copy holds the table square, ntypes × ntypes, with
+each entry's coefficients side by side, so one 16-byte load fetches an
+entry. In C2 each i atom finds its row once per j cluster; the W types of
+the j cluster are adjacent in `lj_type` (one load), and their W entries are
+loaded and transposed into one register of A values and one of B values.
+
+```cpp
+struct alignas(16) LjPair { double a, b; };            // E = a/r¹² − b/r⁶ (kcal/mol, Å)
+struct LjPairTable {                                   // built in the working copy at each rebuild
+    int ntypes = 0;
+    std::vector<LjPair> entry;                         // ntypes * ntypes; row = type of atom i
+    const LjPair* row(std::int32_t t) const { return entry.data() + std::size_t(t) * ntypes; }
+};
+
+// C2: i atom a of cluster p.i against the W atoms of cluster p.j
+const LjPair* row = table.row(w.lj_type[p.i][a]);      // a view into the table
+const auto&   tj  = w.lj_type[p.j];                    // W adjacent types: one load
+// row[tj[0]] ... row[tj[W-1]]: W loads of 16 bytes, transposed into a register
+// of a values and a register of b values for the W pairs at once
+```
+
+`row` is a [view](CPP_WORDS.md#view): the table's vector still owns the
+memory.
+
+**(b) Per-atom parameters and the combining rule.** When every entry
+follows the rule, the table is not needed: each slot holds its atom's σ/2
+and √ε, read like its coordinates, and each pair's σ and ε take two
+arithmetic operations.
+
+```cpp
+struct alignas(64) ClusterLj { std::array<double, W> half_sigma, sqrt_eps; };   // per cluster
+// σ = half_sigma_i + half_sigma_j (Å), ε = sqrt_eps_i * sqrt_eps_j (kcal/mol),
+// E = 4ε[(σ/r)¹² − (σ/r)⁶]
+```
+
+**(c) One type per cluster.** The atoms of each cell are sorted by type
+before they are cut into clusters, so the W atoms of a cluster share one
+type. A cluster pair then needs one table entry, read once and copied into
+every lane (a broadcast). This is Google AI's proposal (see
+[Google AI's comments](#google-ais-comments) below).
+
+```cpp
+struct ClusterMeta { std::int32_t lj_type, count; };              // per cluster: one type, real atoms
+const LjPair e = table.row(meta[p.i].lj_type)[meta[p.j].lj_type]; // once per cluster pair
+```
+
+| | (a) a type per lane, gathered | (b) per-atom parameters | (c) one type per cluster |
+|---|---|---|---|
+| Works with any table (pair changes, 12-6-4) | yes | no: only when every entry follows the rule | yes |
+| Parameter loads in C2 | per i atom and j cluster: W types (one load) and W entries | two vector loads per cluster, like the coordinates | one entry per cluster pair |
+| Cost elsewhere | none | none | clusters padded per cell and type: wasted lanes (see [the rebuttal](#claudes-rebuttal-to-google-ais-comments)) |
+| Used by | GROMACS with a table; pmemd, one pair at a time | GROMACS with a combining rule | neither GROMACS nor pmemd |
+
+**12-6-4.** C is nonzero only for pairs that involve a 12-6-4 ion, the
+ions' rows and columns of the table: usually a handful of atoms, though
+their pairs go wherever the ions' neighbors are. There are two ways to
+carry it. Either every entry holds A, B and C (padded to 32 bytes) and one
+kernel always computes the r⁻⁴ term, or a kernel variant with C is chosen
+once per run when the topology has C coefficients, while the plain kernel
+keeps its 16-byte entries. pmemd does the second, with a separate copy of
+its pair loop; in C++ the variant is the same kernel
+[template](CPP_WORDS.md#template) compiled twice.
+
+```cpp
+struct alignas(32) LjPair1264 { double a, b, c, unused; };   // E = a/r¹² − b/r⁶ − c/r⁴: 32 bytes
+template <class Entry>                                        // LjPair or LjPair1264
+void nonbonded(Clusters& w, std::span<const Entry> table, int ntypes);
+// chosen once per run: nonbonded<LjPair1264> only when the topology has C coefficients
+```
 
 #### How other MD packages do it
 
@@ -815,9 +930,34 @@ clusters). Sorting the state itself, as LAMMPS does, is a fourth
 possibility: it saves the copy but puts a sorted order in front of every
 plugin and file writer.
 
+**The Lennard-Jones parameters, 12-6-4 and the exclusions inside the pair
+kernel,** as the source code shows them (LAMMPS and sander were not checked
+on these points):
+- **GROMACS**'s SIMD kernel, when the parameters come from a table, loads
+  each j atom's parameters by that atom's type from the row of the i atom's
+  type (`gatherLoadTranspose(nbfpI[i], type + aj, ...)`): way (a) above.
+  With a combining rule it reads per-atom parameters (`ljc`) instead: way
+  (b). Each cluster pair's exclusion bits (`l_cj[cjind].excl`) become a SIMD
+  mask in the same kernel, which also computes the Ewald correction of the
+  excluded pairs within the cutoff. The same kernel source serves every
+  SIMD instruction set, AVX2 included.
+- **pmemd** looks up the table index of every pair,
+  `ic = ico(iaci + img_iac(img_j))`, then the coefficients `cn1(ic)` and
+  `cn2(ic)`: way (a), one pair at a time. With 12-6-4 (`lj1264`) it reads
+  `LENNARD_JONES_CCOEF` into `gbl_cn6` and runs a separate copy of its pair
+  loop that adds the C term; the ordinary loop has no C term. Excluded
+  pairs never enter its pair list, and a separate pass, `nb_adjust`,
+  computes their Ewald correction. Each group of pairs with the same i atom
+  stores one periodic translation index, in the top bits of the group's
+  first entry.
+
 Sources: the GROMACS reference manual, "Molecular dynamics" (pair lists and
 the neighbor-search grid,
 <https://manual.gromacs.org/current/reference-manual/algorithms/molecular-dynamics.html>);
+the GROMACS source, `src/gromacs/nbnxm/kernels_simd_4xm/kernel_inner.h`,
+release 2023
+(<https://github.com/gromacs/gromacs/blob/release-2023/src/gromacs/nbnxm/kernels_simd_4xm/kernel_inner.h>:
+the parameter loads and the exclusion masks);
 the LAMMPS documentation of `atom_modify`
 (<https://docs.lammps.org/atom_modify.html>) and of the KOKKOS package
 (<https://docs.lammps.org/Speed_kokkos.html>);
@@ -825,7 +965,13 @@ Amber source: `AmberTools/src/sander/nonbond_list.F90` (`grid_image`, the
 image coordinates in cell order), `AmberTools/src/sander/ew_directe.h`
 (forces added through the back pointer), `src/pmemd/src/img.F90` (the image
 arrays), `src/pmemd/src/nb_pairlist.F90` (`adjust_imgcrds`, the refresh
-every step), `src/pmemd/src/cuda/kNeighborList.cu` (the Hilbert curve).
+every step; excluded pairs left out of the list),
+`src/pmemd/src/cuda/kNeighborList.cu` (the Hilbert curve),
+`src/pmemd/src/pairs_calc.i` (the lookup per pair, the translation index),
+`src/pmemd/src/pairs_calc_lj1264.i` (the C term),
+`src/pmemd/src/prmtop_dat.F90` (`LENNARD_JONES_CCOEF`),
+`src/pmemd/src/pme_force.F90` (the choice of pair loop),
+`src/pmemd/src/nb_exclusions.F90` (`nb_adjust`).
 
 #### What still has to be chosen
 
@@ -833,7 +979,11 @@ every step), `src/pmemd/src/cuda/kNeighborList.cu` (the Hilbert curve).
   established CPU layout in GROMACS; C1 is simpler, keeps an atom-pair list,
   and is what the example code does. A benchmark of the first Lennard-Jones
   plus real-space Coulomb kernel, on the acceptance test's systems, settles
-  it.
+  it. The benchmark kernel must be a realistic one: a solvated protein with
+  its full Lennard-Jones type table, real-space Ewald, the exclusions, and
+  a 12-6-4 ion. With a single Lennard-Jones type and no exclusions, the
+  parameter gathers and (in C2) the exclusion masks that a real kernel pays
+  for are missing, and the comparison misleads.
 - **What fills the fourth field** (C1): the charge, with the LJ type in a
   parallel array (as above), or the LJ type, with the charge in a parallel
   array. The kernel needs both; the field should hold the one read in the
@@ -873,6 +1023,127 @@ every step), `src/pmemd/src/cuda/kNeighborList.cu` (the Hilbert curve).
 - Neither variant has been measured on our kernels; the benchmark above is
   what chooses between them.
 
+### Google AI's comments
+
+In a second Google AI conversation (not the QM/MM example code that C1's
+layout comes from), the operator asked Google AI five questions about
+variants C1 and C2:
+- which layout gives the better SIMD computation on a CPU;
+- how a Lennard-Jones table of A and B coefficients by pair of types can be
+  read without breaking SIMD;
+- the same with custom pair parameters and 40 or more types;
+- with the 12-6-4 potential;
+- with the real-space Ewald term in the same loop.
+
+The answers are in
+[`docs/examples/GoogleAI_NonbondEval/simd_md_1264_ewald_guide.pdf`](../examples/GoogleAI_NonbondEval/simd_md_1264_ewald_guide.pdf);
+the questions, verbatim, are in
+[`docs/sources/operator-session-2026-12-09.md`](../sources/operator-session-2026-12-09.md).
+The design Google AI would choose:
+
+1. **Variant C2.** A cluster's x, y, z and q load straight into registers;
+   C1's records need shuffles first. C1 is better only when atoms are
+   mostly used one at a time.
+2. **One Lennard-Jones type per cluster** (way (c) of
+   [the Lennard-Jones parameters in a SIMD pair loop](#the-lennard-jones-parameters-in-a-simd-pair-loop)).
+   For 40 or more types with custom pair parameters, it sets aside a table
+   held in registers (good for up to 4–8 types) and per-atom parameters
+   (combining rules only). Instead it sorts the atoms by type when the
+   neighbor list is built, so that the W atoms of a cluster share one type,
+   and a cluster pair needs one table lookup, broadcast to every lane. It
+   calls the sort a small counting sort every 10–20 steps, and says that
+   GROMACS and LAMMPS use these strategies.
+3. **The type and the number of real atoms inside the cluster.** Padding
+   atoms are placed far away (10¹⁰ Å), so that the cutoff test removes them
+   with no extra instruction:
+
+   ```cpp
+   struct alignas(64) Cluster {          // Google AI's cluster
+       std::array<double, W> x, y, z, q;
+       std::uint16_t type;               // shared by all W atoms
+       std::uint8_t  count;              // real atoms, 1..W; the rest are padding
+   };
+   ```
+4. **12-6-4 in every table entry.** Each entry holds the three coefficients,
+   padded to 32 bytes, and one kernel without branches computes the r⁻⁴
+   term for every pair, also where C = 0.
+5. **Real-space Ewald in the same loop,** reusing r² and 1/r², with erfc
+   and exp computed by a polynomial approximation in the SIMD registers.
+6. **No exclusion masks in the cluster kernel,** unless the CPU has AVX-512
+   mask registers. The kernel computes every pair, and a separate pass over
+   the excluded pairs subtracts their Lennard-Jones and full Coulomb terms,
+   which leaves their Ewald correction, −qᵢqⱼ erf(βr)/r.
+
+### Claude's rebuttal to Google AI's comments
+
+Points 1 and 5 agree with this page. Points 2, 3, 4 and 6 would change the
+data structures, and none of them is suggested here, for the reasons below.
+Remarks on Google AI's code that do not bear on the data structures (the
+accuracy of its erfc approximation; units and coefficient names that differ
+from Amber's) are in
+[`CLAUDE_REBUTTAL.txt`](../examples/GoogleAI_NonbondEval/CLAUDE_REBUTTAL.txt),
+next to the PDF.
+
+- **C2 (point 1).** The advantage it gives is the one the
+  [comparison table](#comparing-the-layouts-for-the-pair-loop) already
+  credits to C2. Nothing was measured, so C1 or C2 is still for the
+  benchmark, and the benchmark must include the costs this argument leaves
+  out: the parameter gathers and the exclusion masks.
+- **One type per cluster (point 2) works against the order in space.** A
+  cluster is worth having because its W atoms are close together: a
+  cluster pair is listed when the two clusters come within the cutoff, and
+  every atom pair inside it that is beyond the cutoff is computed and
+  thrown away. Sorting by type allows two arrangements, both costly:
+  - Sorting the whole system by type: the W atoms of a cluster come from
+    anywhere in the box, nearly every cluster pair comes within the cutoff,
+    and the cluster-pair list no longer saves work.
+  - Sorting by type inside each cell: the clusters stay compact, but each
+    cell's atoms of each type round up to a multiple of W. A cell half the
+    9 Å cutoff wide (about 90 Å³) holds about 9 atoms. In water (3 oxygens,
+    6 hydrogens) they fill 9 of 12 lanes. In a protein, 9 atoms spread over
+    about 6 types fill 6 clusters, 9 of 24 lanes, and a pair of two such
+    clusters does useful work in about one lane pair in seven. These are
+    estimates, not measurements.
+
+  What it saves is a gather that costs less than it looks: in C2 one gather
+  per i atom and j cluster serves W pairs, next to the erfc and exp
+  arithmetic that every pair pays for.
+- **GROMACS and pmemd do not sort by type.** GROMACS's SIMD kernel gathers
+  each lane's parameters by type (way (a)) and uses per-atom parameters
+  (way (b)) only under a combining rule; pmemd looks up every pair's type.
+  Both are described in "How other MD packages do it" above. LAMMPS was not
+  checked.
+- **The type and the count belong beside the cluster, not in it
+  (point 3).** Three bytes added to a 128-byte struct with
+  [`alignas`](CPP_WORDS.md#alignas)(64) make it 192 bytes: the cluster no
+  longer fills exactly two cache lines, which was Google AI's own argument
+  for C2, and a third of every cluster's memory is padding. C2 above keeps
+  the types in a parallel array, `lj_type`. The far-away padding atoms do
+  work, and could replace C2's padding atoms with zero charge; that is a
+  detail of the kernel.
+- **12-6-4 (point 4).** With C in every entry, every pair of every run that
+  uses the kernel pays for the r⁻⁴ term and for entries twice the size,
+  though C is nonzero only in the 12-6-4 ions' rows of the table. A kernel
+  variant chosen once per run, as pmemd does, leaves the plain kernel
+  unchanged and is just as free of branches.
+- **Exclusions without masks (point 6).**
+  - Google AI's own AVX2 kernel already masks: its cutoff test is a compare
+    and a bitwise AND. An exclusion mask is one more AND; no AVX-512 is
+    needed.
+  - GROMACS masks the exclusions in the same kernel on every instruction
+    set, and computes the excluded pairs' Ewald correction there.
+  - Computing and then subtracting means computing the repulsion of bonded
+    atoms first (ff14SB parameters): about 6,500 kcal/mol for two bonded
+    aliphatic carbons (Amber type CT, 1.526 Å apart), about 34,000 kcal/mol
+    for a carbon and its hydrogen (CT–HC, 1.09 Å), each removed again by
+    the second pass. In double precision what remains is accurate enough.
+    In single precision, as a later mixed-precision build would use, each
+    such pair leaves an error of 4 × 10⁻⁴ to 2 × 10⁻³ kcal/mol, over tens
+    of thousands of bonded pairs.
+  - With C1's atom-pair list, pmemd's way is cheaper still: excluded pairs
+    never enter the list, and a separate pass computes only their Ewald
+    correction. With C2, the mask stays.
+
 ### Suggested choice: option C: the interleaved state, and a packed, spatially sorted layout in the CPU MM kernels from the start
 
 **Why:**
@@ -887,7 +1158,27 @@ every step), `src/pmemd/src/cuda/kNeighborList.cu` (the Hilbert curve).
   it needs. Since the copy belongs to the CPU MM force provider, nothing
   outside it depends on the choice.
 - Which variant, C1 or C2, is decided by the benchmark of the first pair
-  kernel, with a plain option-B kernel kept as the reference.
+  kernel, with a plain option-B kernel kept as the reference. The benchmark
+  uses a realistic kernel: a solvated protein from the acceptance tests
+  with its full Lennard-Jones type table, real-space Ewald, the exclusions,
+  and a 12-6-4 ion.
+- **The Lennard-Jones parameters:** each lane keeps its own atom's type,
+  and the kernel gathers from a square table of {A, B} entries built in the
+  working copy (way (a) of
+  [the Lennard-Jones parameters in a SIMD pair loop](#the-lennard-jones-parameters-in-a-simd-pair-loop)),
+  as GROMACS does with a table. Per-atom parameters with the combining rule
+  (way (b)) can come later, as a faster kernel for topologies whose table
+  follows the rule throughout. Not one type per cluster (way (c)): see
+  [Claude's rebuttal](#claudes-rebuttal-to-google-ais-comments) above.
+- **12-6-4:** a kernel variant chosen once per run when the topology has C
+  coefficients, with 32-byte {A, B, C} entries; the plain kernel and its
+  16-byte entries are unchanged.
+- **Exclusions:** C2 masks them inside the kernel, which also computes
+  their Ewald correction; C1 leaves them out of its atom-pair list and
+  corrects them in a separate pass, as pmemd does.
+- **Periodic images:** every entry of either list names its lattice shift
+  ([page 6](06-neighbor-lists.md)), or every group of entries with the same
+  i, as GROMACS and pmemd do.
 - [D2.13](#d213-atom-indices-when-the-atoms-are-divided-among-ranks)'s
   option D builds on this: the working copy covers a region of space per
   rank.
@@ -3261,7 +3552,7 @@ the listing that cite its section.
 | Decision | Question | Suggested option |
 |---|---|---|
 | [D2.1](#d21-what-a-system-is) | What a system is | C: topology, Hamiltonian and state |
-| [D2.2](#d22-coordinates-velocities-and-forces) | Coordinates, velocities and forces in memory | C: interleaved in the state, plus a packed, spatially sorted copy in the CPU MM kernels (variant C1 or C2 by benchmark) |
+| [D2.2](#d22-coordinates-velocities-and-forces) | Coordinates, velocities and forces in memory | C: interleaved in the state, plus a packed, spatially sorted copy in the CPU MM kernels (variant C1 or C2 by benchmark), a Lennard-Jones type per lane, gathered from a type-pair table |
 | [D2.3](#d23-topology-and-parameters) | How the topology is organized | C: one vector per term, each entry a small struct |
 | [D2.4](#d24-control-variables-what-λ-is) | What λ is | B: named control variables, declared by the Hamiltonian, valued in the state |
 | [D2.5](#d25-where-the-parameters-actually-used-live) | Where the parameters actually used live | C: parameter builders write the MM Hamiltonian parameters, stored in the Hamiltonian |
@@ -3331,6 +3622,8 @@ struct Selection    { std::string name; std::vector<AtomId> atoms; };   // sorte
 struct LJTable {                                               // as parm7 stores it
     int ntypes = 0;
     std::vector<double> a, b;                                  // E = A/r¹² - B/r⁶, per type pair
+    std::vector<double> c;                                     // 12-6-4: E -= C/r⁴; empty without
+                                                               // LENNARD_JONES_CCOEF (D2.2)
 };
 
 struct Topology {
@@ -3523,12 +3816,25 @@ struct PackedAtoms {
 constexpr int W = 4;                                    // the SIMD width in doubles
 struct alignas(64) Cluster      { std::array<double, W> x, y, z, q; };   // 128 bytes
 struct alignas(64) ClusterForce { std::array<double, W> fx, fy, fz, phi; };
-struct ClusterPair              { std::uint32_t i, j, mask; };       // mask: W*W atom pairs that count
+struct ClusterPair {
+    std::uint32_t i, j;                                 // cluster indices
+    std::uint32_t mask;                                 // W*W atom pairs that count (exclusions masked, D2.2)
+    std::uint32_t shift;                                // periodic image of cluster j: index into shifts_ (page 6)
+};
 struct Clusters {
     std::vector<Cluster>                     cluster;
-    std::vector<std::array<std::int32_t, W>> lj_type;
+    std::vector<std::array<std::int32_t, W>> lj_type;   // a type per lane, not per cluster (D2.2)
     std::vector<ClusterForce>                force;
     std::vector<ClusterPair>                 pairs;
+};
+
+// The Lennard-Jones table the kernels gather from (D2.2): square, row = type of atom i
+struct alignas(16) LjPair     { double a, b; };         // E = a/r¹² - b/r⁶ (kcal/mol, Å)
+struct alignas(32) LjPair1264 { double a, b, c, unused; };   // 12-6-4: E = a/r¹² - b/r⁶ - c/r⁴
+struct LjPairTable {
+    int ntypes = 0;
+    std::vector<LjPair>     entry;                      // ntypes * ntypes; empty with 12-6-4
+    std::vector<LjPair1264> entry_1264;                 // instead, when MmParameters::lj has C
 };
 
 class MmWorkspace {                                     // one per system on this rank (D2.13, option D);
@@ -3543,7 +3849,11 @@ private:
     SortedOrder order_;
     std::size_t n_region_ = 0;                          // slots [0, n_region_): this rank's region
     PackedAtoms packed_;                                // variant C1, or Clusters for variant C2
-    NeighborCsr pairs_;                                 // C1's atom-pair list in slots (C2: Clusters::pairs)
+    NeighborCsr pairs_;                                 // C1's atom-pair list in slots, excluded pairs left out,
+                                                        // with periodic images (C2: Clusters::pairs)
+    LjPairTable lj_;                                    // from MmParameters::lj at setup and when it changes; the
+                                                        // kernel variant (with or without 12-6-4) follows it
+    std::vector<std::array<double, 3>> shifts_;         // the lattice vectors the images name; when the box changes
     LocalTerms  terms_;                                 // the region's bonded terms in slots
 };
 ```

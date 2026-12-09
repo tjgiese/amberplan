@@ -1,0 +1,7 @@
+struct alignas(32) LJ1264Param {
+    double A;      // r^-6 coefficient
+    double B;      // r^-12 coefficient
+    double C;      // r^-4 coefficient (charge-induced dipole)
+    double pad{0}; // Pads struct to 32 bytes (2 entries = 1 cache line)
+};
+
